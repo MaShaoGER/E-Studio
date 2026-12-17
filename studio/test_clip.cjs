@@ -25,9 +25,24 @@ await p.keyboard.press('m');assert(await run(()=>points.length===1));
 await p.click('#search');await wait(()=>!!template);assert(await run(()=>points[0].manual));
 await p.click('#changeClip');await p.fill('#from','92');await p.click('#applyClip');await wait(()=>pixels&&!$('main').inert);
 assert(await run(()=>points.length===1&&points[0].t===1));
-const download=p.waitForEvent('download');await p.click('#json');const data=JSON.parse(fs.readFileSync(await(await download).path()));
+const download=p.waitForEvent('download');await p.click('#json');const jsonPath=await(await download).path();const data=JSON.parse(fs.readFileSync(jsonPath));
 console.log(data.clip,data.events);assert.equal(data.events[0].seconds,93);
 await p.click('#undo');assert(await run(()=>!points.length));
+// Test new full-band view toggle, onset snap, reference scoring, and annotation import
+await p.click('#viewBand');assert.equal(await run(()=>fullView),true);
+assert.equal(await p.getAttribute('#viewBand','aria-pressed'),'true');
+await p.click('#snapPivot');
+assert(await run(()=>{const [l,r,c]=values();return c>=l&&c<r}));
+await p.setInputFiles('#refFile',jsonPath);
+await wait(()=>!$('evalMetrics').hidden);
+assert((await p.textContent('#evalMetrics')).includes('精确率'));
+await p.click('#clearRef');
+assert(await run(()=>$('evalMetrics').hidden));
+await p.setInputFiles('#importFile',jsonPath);
+await wait(()=>points.length===1);
+assert.equal(await run(()=>points[0].manual),true);
+await p.click('#undo');assert(await run(()=>!points.length));
+await p.click('#viewBand');assert.equal(await run(()=>fullView),false);
 await p.click('#changeClip');await p.click('#cancelClip');await p.click('#play');await p.waitForTimeout(250);await p.click('#play');
 console.log('pan timing',await run(async()=>{
  const times=[];let t=performance.now();
@@ -49,5 +64,11 @@ assert(await run(()=>!template&&duration<5.1));
 await p.click('#changeClip');await p.fill('#from','15');await p.fill('#to','14');
 assert(await p.isDisabled('#applyClip'));
 await p.click('#cancelClip');
+// Verify clean blank distribution build opens with zero errors
+const pBlank=await browser.newPage({viewport:{width:1200,height:960}});pBlank.setDefaultTimeout(6000);
+pBlank.on('pageerror',e=>{console.log(e);errors.push(e)});
+await pBlank.goto(require('url').pathToFileURL(process.cwd()+'/E-Studio-blank.html').href);
+await pBlank.waitForFunction(()=>$('demo').hidden&&$('msg').textContent.includes('导入音频'));
+await pBlank.close();
 assert(!errors.length);
 }finally{await browser.close()}})()

@@ -80,3 +80,49 @@ for(const [lo,hi,wanted,unwanted] of [[38,77,55,205],[188,226,205,55]]){
 assert.throws(()=>engine.bandMatch(new Float32Array(3500).fill(1),10,90,32,65,105),/起伏/);
 assert.throws(()=>engine.bandMatch(spec,10,90,32,65,70),/15 Hz/);
 console.log('Band audition, edge fades and invalid selection checks passed');
+
+// 48 kHz high-frequency (>300 Hz) + stereo anti-phase test
+const sr48 = 48000;
+const mix48 = new Float32Array(4 * sr48);
+const midHits = [0.45, 1.15, 1.85, 2.55, 3.25];
+const hiHits = [0.75, 1.45, 2.15, 2.85, 3.55];
+const halfHigh = Math.round(0.035 * sr48);
+function addHighPulses(freq, centers, amp) {
+  for (const time of centers) {
+    const c = Math.round(time * sr48);
+    for (let o = -halfHigh; o <= halfHigh; o++) {
+      const env = 0.5 + 0.5 * Math.cos(Math.PI * o / halfHigh);
+      mix48[c + o] += amp * env * Math.cos(2 * Math.PI * freq * o / sr48);
+    }
+  }
+}
+addHighPulses(2400, midHits, 0.5);
+addHighPulses(7600, hiHits, 0.5);
+const inv48 = mix48.map(v => -v);
+const { spec: spec48 } = engine.analyze([mix48, inv48], sr48);
+assert.equal(spec48.bins, 72);
+assert.equal(spec48.maxHz, 12000);
+
+function pickBand(lo, hi, sampleTime) {
+  const pivot = toFrame(sampleTime), hw = toFrame(0.05);
+  const peaks = engine.bandMatch(spec48, pivot - hw, pivot + hw, pivot, lo, hi);
+  const chosen = [];
+  for (const pk of peaks) {
+    if (pk.v >= 0.65 && pk.body >= 0.35 && !chosen.some(f => Math.abs(f - pk.i) < 32)) chosen.push(pk.i);
+  }
+  return chosen.sort((a, b) => a - b).map(f => f / framesPerSecond);
+}
+const foundMid = pickBand(1800, 3200, midHits[0]);
+const foundHi = pickBand(6500, 9000, hiHits[0]);
+assert.equal(foundMid.length, midHits.length, `2400 Hz anti-phase detected: ${foundMid}`);
+assert.equal(foundHi.length, hiHits.length, `7600 Hz anti-phase detected: ${foundHi}`);
+midHits.forEach((t, i) => assert(Math.abs(foundMid[i] - t) <= 0.01));
+hiHits.forEach((t, i) => assert(Math.abs(foundHi[i] - t) <= 0.01));
+
+const tones48 = Float32Array.from(mix48, (_, i) => Math.sin(2 * Math.PI * 2400 * i / sr48) + Math.sin(2 * Math.PI * 7600 * i / sr48));
+const track48 = { sampleRate: sr48, numberOfChannels: 1, getChannelData: () => tones48 };
+const iso48 = engine.isolate(track48, 0.5, 0.7, 1800, 3200);
+const amp2400 = Math.abs(iso48.reduce((s, x, i) => s + x * Math.sin(2 * Math.PI * 2400 * i / sr48), 0) * 2 / iso48.length);
+const amp7600 = Math.abs(iso48.reduce((s, x, i) => s + x * Math.sin(2 * Math.PI * 7600 * i / sr48), 0) * 2 / iso48.length);
+assert(amp2400 > 0.8 && amp7600 < 0.05, `48 kHz isolate: amp2400=${amp2400}, amp7600=${amp7600}`);
+console.log('48 kHz high-band, anti-phase stereo and bandpass audition passed');

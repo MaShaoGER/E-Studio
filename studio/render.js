@@ -5,17 +5,56 @@ const lut=Array.from({length:256},(_,v)=>{
 });
 const chart=document.createElement('canvas'),mini=document.createElement('canvas');
 function begin(){return clamp(center-span/2,0,duration-span)}
-let tiles=[],pending=false;
+let tiles=[],pending=false,fullView=false,specBins=35,specLowBins=35,specCenters=null;
+function viewMaxHz(){return fullView&&specBins>specLowBins?12000:300}
+function hzToY(hz,plotH){
+  const maxHz=viewMaxHz();
+  if(!fullView||maxHz<=300)return clamp((300-hz)/270,0,1)*plotH;
+  return clamp(Math.log(maxHz/clamp(hz,30,maxHz))/Math.log(maxHz/30),0,1)*plotH;
+}
+function yToHz(y,plotH){
+  const maxHz=viewMaxHz(),r=clamp(y/Math.max(1,plotH),0,1);
+  if(!fullView||maxHz<=300)return Math.round(300-270*r);
+  return Math.round(maxHz*Math.pow(30/maxHz,r));
+}
 function prepareTiles(){
   tiles=[];
-  const count=pixels.length/35;
+  if(!pixels)return;
+  const count=Math.floor(pixels.length/specBins);
+  const full=fullView&&specBins>specLowBins&&specCenters;
+  const th=full?144:Math.min(35,specLowBins);
+  let rowMap=null;
+  if(full){
+    rowMap=Array.from({length:th},(_,k)=>{
+      const f=12000*Math.pow(30/12000,(k+.5)/th);
+      if(f<=specCenters[0])return [0,0,0];
+      const last=specBins-1;
+      if(f>=specCenters[last])return [last,last,0];
+      let b0=0;
+      while(b0<last-1&&specCenters[b0+1]<f)b0++;
+      const l0=Math.log(specCenters[b0]),l1=Math.log(specCenters[b0+1]);
+      return [b0,b0+1,clamp((Math.log(f)-l0)/(l1-l0||1),0,1)];
+    });
+  }
   for(let start=0;start<count;start+=2048){
     const width=Math.min(2048,count-start),tile=document.createElement('canvas');
-    tile.width=width;tile.height=35;
-    const ctx=tile.getContext('2d'),image=ctx.createImageData(width,35);
-    for(let i=0;i<width;i++)for(let k=0;k<35;k++){
-      const color=lut[pixels[(start+i)*35+34-k]],u=4*(k*width+i);
-      image.data[u]=color[0];image.data[u+1]=color[1];image.data[u+2]=color[2];image.data[u+3]=255;
+    tile.width=width;tile.height=th;
+    const ctx=tile.getContext('2d'),image=ctx.createImageData(width,th);
+    if(full){
+      for(let i=0;i<width;i++){
+        const base=(start+i)*specBins;
+        for(let k=0;k<th;k++){
+          const [b0,b1,t]=rowMap[k];
+          const val=Math.round(pixels[base+b0]*(1-t)+pixels[base+b1]*t);
+          const color=lut[val],u=4*(k*width+i);
+          image.data[u]=color[0];image.data[u+1]=color[1];image.data[u+2]=color[2];image.data[u+3]=255;
+        }
+      }
+    }else{
+      for(let i=0;i<width;i++)for(let k=0;k<th;k++){
+        const color=lut[pixels[(start+i)*specBins+(th-1-k)]],u=4*(k*width+i);
+        image.data[u]=color[0];image.data[u+1]=color[1];image.data[u+2]=color[2];image.data[u+3]=255;
+      }
     }
     ctx.putImageData(image,0,0);tiles.push(tile);
   }
@@ -35,38 +74,49 @@ function renderView(){
     const g=bg.getContext('2d'),local=id==='scope',x=t=>local?(t-a)*w/span:t*w/duration;
     g.clearRect(0,0,w,h);
     if(local){
-      const scale=w/(span*step);
+      const plotH=h-33,scale=w/(span*step);
       for(let j=Math.floor(a*step/2048);j<tiles.length&&j*2048<(a+span)*step;j++){
         const tile=tiles[j],start=Math.round((j*2048-a*step)*scale);
         const end=Math.round((j*2048+tile.width-a*step)*scale);
-        g.drawImage(tile,start,0,end-start,h-33);
+        g.drawImage(tile,start,0,end-start,plotH);
       }
-      const y=v=>clamp((300-v)/270,0,1)*(h-33);
-      const [lo,hi]=limited()?hz():[30,300],top=y(hi),height=y(lo)-top;
+      const maxHz=viewMaxHz();
+      const [lo,hi]=limited()?hz():[30,maxHz];
+      const top=hzToY(hi,plotH),bottom=hzToY(lo,plotH),height=Math.max(2,bottom-top);
       if(limited()){
-        g.fillStyle='#07091377';g.fillRect(0,0,w,top);g.fillRect(0,y(lo),w,h-33-y(lo));
+        g.fillStyle='#07091377';g.fillRect(0,0,w,top);g.fillRect(0,bottom,w,plotH-bottom);
       }
       g.fillStyle='#ffdc6238';g.fillRect(x(left),top,x(right)-x(left),height);
       g.strokeStyle='#ffd266';g.lineWidth=2;g.strokeRect(x(left),top,x(right)-x(left),height);
-      g.fillStyle='#ffd266';g.fillRect(x(pivot),top,4,height);
+      g.fillStyle='#ffd266';g.fillRect(x(pivot)-1,top,4,height);
+      g.fillRect(x(pivot)-5,Math.max(0,top-2),12,5);
       g.font='17px monospace';g.fillStyle='#bfc9d6';
       const base=span*172/w,unit=10**Math.floor(Math.log10(base));
       const spacing=[1,2,5,10].find(v=>v*unit>=base)*unit;
       g.strokeStyle='#707887';g.lineWidth=1;
       for(let k=Math.ceil((a+first/rate)/spacing);k*spacing<a+first/rate+span;k++){
-        const t=k*spacing-first/rate,left=x(t);
-        g.fillRect(left,h-33,1,8);
-        if(left<w-100)g.fillText(clock(t),left+4,h-8);
+        const t=k*spacing-first/rate,leftX=x(t);
+        g.fillRect(leftX,plotH,1,8);
+        if(leftX<w-100)g.fillText(clock(t),leftX+4,h-8);
       }
-      for(const hz of [300,170,85,30]){
-        const y=clamp((300-hz)/270*(h-33),18,h-39);
-        g.fillStyle='#14141acf';g.fillRect(0,y-17,66,21);g.fillStyle='white';g.fillText(hz+'Hz',5,y);
+      const ticks=fullView&&specBins>specLowBins?[12000,4000,1200,300,90,30]:[300,170,85,30];
+      for(const f of ticks){
+        const yPos=clamp(hzToY(f,plotH),18,plotH-6);
+        const label=f>=1000?+(f/1000).toFixed(1)+'kHz':f+'Hz';
+        const bw=label.length*11+12;
+        g.fillStyle='#14141acf';g.fillRect(0,yPos-17,bw,21);g.fillStyle='white';g.fillText(label,5,yPos);
       }
     }else{
       g.fillStyle='#727e94';
       overview.forEach((v,i)=>g.fillRect(i*w/1800,h*(.5-v*.45),Math.max(1,w/1800),v*h*.9));
       g.fillStyle='#ffffff22';g.fillRect(x(a),0,w*span/duration,h);
       g.strokeStyle='#93f5c8';g.lineWidth=2;g.strokeRect(x(a),1,Math.max(3,w*span/duration),h-2);
+    }
+    for(const tRef of refPoints){
+      if(local&&(tRef<a||tRef>a+span))continue;
+      g.fillStyle='#ffb454';
+      if(local){g.fillRect(x(tRef)-1,h-33-16,2,16);g.fillRect(x(tRef)-4,h-33-5,8,5)}
+      else g.fillRect(x(tRef),0,1.5,14);
     }
     for(const p of points){
       if(local&&(p.t<a||p.t>a+span))continue;

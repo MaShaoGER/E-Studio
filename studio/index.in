@@ -1,15 +1,15 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>E Studio · 低频取样</title>
+<title>E Studio · 音频卡点取样</title>
 <style>
 *{box-sizing:border-box}body{background:#101215;color:#eef0f4;font:14px/1.55 system-ui;margin:0 auto;max-width:1240px;padding:22px 3vw 40px}h1{font-size:22px;letter-spacing:-.6px;margin:0}small,summary,.muted{color:#a4acba}b,output{font-variant-numeric:tabular-nums}
 header,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.spacer{flex:1}button,.btn,select,input[type=number]{border:1px solid #3b414a;background:#24282f;border-radius:6px;color:inherit;padding:7px 11px;font:inherit}button,.btn,summary,select{cursor:pointer}button:hover,.btn:hover{background:#383f48}button[aria-pressed=true]{border-color:#93f5c8;color:#93f5c8}#scope,#overview,#songWave{overscroll-behavior:contain;user-select:none}button:disabled{opacity:.45;cursor:default}.main{background:#93f5c8;color:#0e2520;font-weight:650;border-color:transparent}.main:hover{background:#bbfadd}
 section{margin-top:13px;background:#191c21;border:1px solid #2b3038;border-radius:10px;padding:14px}canvas{display:block;width:100%;cursor:crosshair;touch-action:none}#overview{height:68px;margin:6px 0}#scope{height:207px;margin:9px 0}#time{font:19px ui-monospace,monospace}input{accent-color:#83eac0;vertical-align:middle}input[type=number]{width:99px;padding:5px}input[type=range]{width:116px;max-width:26vw}output{color:#a0f1cd}#msg{color:#f8c678;min-height:21px;margin-top:7px}#name{overflow-wrap:anywhere}#count{font-size:23px;color:#93f5c8}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid section{margin:12px 0 0}.block{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0}.block input{flex:1;max-width:none}.block output{min-width:46px;text-align:right}details{margin:15px 0}#status{color:#a4acba}#edit{margin-top:12px}#loop:checked{accent-color:#ffcb68}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid section{margin:12px 0 0}.block{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0}.block input{flex:1;max-width:none}.block output{min-width:46px;text-align:right}details{margin:15px 0}#status{color:#a4acba}#edit{margin-top:12px}#loop:checked{accent-color:#ffcb68}#evalMetrics{margin-top:8px;color:#ffb454;font-variant-numeric:tabular-nums}
 @media(max-width:720px){.grid{display:block}body{padding:12px}section{padding:10px}#scope{height:168px}}
 </style>
-<header><h1>E Studio　<span class="muted">低频取样</span></h1><span class="spacer"></span><button id="bassDemo">低音示例 · 0:11</button><button id="rollDemo">连击示例 · 0:26</button><button id="demo">底鼓示例 · 1:32</button><label class="btn">导入音频<input hidden type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.flac"></label></header>
+<header><h1>E Studio　<span class="muted">全频卡点取样</span></h1><span class="spacer"></span><button id="bassDemo">低音示例 · 0:11</button><button id="rollDemo">连击示例 · 0:26</button><button id="demo">底鼓示例 · 1:32</button><label class="btn">导入音频<input hidden type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.flac"></label></header>
 <div class="row" style="margin-top:9px"><b id="name"></b><span id="status"></span></div>
-<div id="msg" role="status">正在解码本地示例…</div>
+<div id="msg" role="status">正在准备本地工作台…</div>
 <section id="clip" hidden>
 <div class="row"><b>01　截取片段</b><small>拖出范围 · 拖两端调整 · Shift 拖动平移</small><span class="spacer"></span><output id="length"></output></div>
 <div class="row" style="margin-top:14px"><small>滚轮缩放 · 横滑或拖时间尺平移</small><output id="clipViewport"></output><span class="spacer"></span><button id="clipMinus" aria-label="缩小波形">−</button><button id="clipPlus" aria-label="放大波形">＋</button><button id="clipFit">聚焦选区</button><button id="clipReset">查看全曲</button></div>
@@ -21,10 +21,10 @@ section{margin-top:13px;background:#191c21;border:1px solid #2b3038;border-radiu
 <section>
 <div class="row"><button class="main" id="play">▶ 播放</button><button id="prev">上一点</button><button id="next">下一点</button><b id="time"></b><span id="duration" class="muted"></span><span class="spacer"></span><b id="count">0</b> 个卡点</div>
 <canvas id="overview"></canvas>
-<div class="row"><b>低频时频图</b><small>滚轮缩放 · 双指横移 · 拖时间尺平移 · 斜拖框选</small><span class="spacer"></span><button id="zoomOut">−</button><button id="zoomIn">＋</button><button id="follow" aria-pressed="true">跟随</button><button id="fit">适应片段</button><button id="home">回到样本</button></div>
+<div class="row"><b id="scopeTitle">低频时频图</b><small>滚轮缩放 · 拖时间尺平移 · 拖黄框边缘或锚点微调</small><span class="spacer"></span><button id="viewBand" aria-pressed="false">全频 30–12k</button><button id="zoomOut">−</button><button id="zoomIn">＋</button><button id="follow" aria-pressed="true">跟随</button><button id="fit">适应片段</button><button id="home">回到样本</button></div>
 <canvas id="scope"></canvas>
-<div class="row" style="margin-bottom:8px"><label>下限 <input id="lo" type="number" min="30" max="285" value="30"></label><label>上限 <input id="hi" type="number" min="45" max="300" value="300"></label><small>Hz</small><button id="resetBand">取消限频</button><span class="spacer"></span><button id="audition">只听频段</button></div>
-<div class="row"><label>起点 <input id="left" type="number" step=".0025"></label><label>锚点 <input id="pivot" type="number" step=".0025"></label><label>终点 <input id="right" type="number" step=".0025"></label><small>秒</small><span class="spacer"></span><button id="sample">试听原声</button><label><input id="loop" type="checkbox">循环</label><button class="main" id="search">搜索片段</button></div>
+<div class="row" style="margin-bottom:8px"><label>下限 <input id="lo" type="number" min="30" max="11985" value="30"></label><label>上限 <input id="hi" type="number" min="45" max="12000" value="300"></label><small>Hz</small><button id="resetBand">取消限频</button><span class="spacer"></span><button id="audition">只听频段</button></div>
+<div class="row"><label>起点 <input id="left" type="number" step=".0025"></label><label>锚点 <input id="pivot" type="number" step=".0025"></label><label>终点 <input id="right" type="number" step=".0025"></label><small>秒</small><button id="snapPivot">吸附起音</button><span class="spacer"></span><button id="sample">试听原声</button><label><input id="loop" type="checkbox">循环</label><button class="main" id="search">搜索片段</button></div>
 </section>
 <div class="grid">
 <section><div class="row"><b>匹配筛选</b><select id="mode" aria-label="识别模式"><option value="band">选定频段</option><option selected value="auto">自动判断</option><option value="pulse">低音脉冲</option><option value="kick">底鼓扫频</option><option value="roll">快速连击</option></select><small id="activeMode"></small></div>
@@ -36,11 +36,12 @@ section{margin-top:13px;background:#191c21;border:1px solid #2b3038;border-radiu
 <label class="block">提示音 <input id="tick" type="range" value="85"><output></output></label>
 <div class="row"><button id="solo">只听卡点</button><button id="original">只听原曲</button><button id="clear">恢复清晰混音</button></div></section>
 </div>
-<div class="row" id="edit"><button id="add">此处补点</button><button id="del">删除最近点</button><button id="undo">撤销修正</button><small id="changes"></small><span class="spacer"></span><button id="csv">导出 CSV</button><button id="json">导出 JSON</button></div>
+<div class="row" id="edit"><button id="add">此处补点</button><button id="del">删除最近点</button><button id="undo">撤销修正</button><small id="changes"></small><span class="spacer"></span><label class="btn">导入标注<input hidden type="file" id="importFile" accept=".json,.csv"></label><label class="btn">对比参考<input hidden type="file" id="refFile" accept=".json,.csv"></label><button id="clearRef" hidden>清除参考</button><button id="csv">导出 CSV</button><button id="json">导出 JSON</button></div>
+<div id="evalMetrics" hidden></div>
 </main>
-<details><summary>如何取样和校正</summary><p>音频只在浏览器本地解码。先在全曲波形上截取片段，进入后可拖动缩略波形定位，用 ＋ 放大。框住一轮低音起伏或单次冲击的起音和一小段鼓身（50–500 ms）。白线是播放位置，黄色为样本范围与锚点，绿色为自动匹配，蓝色为补点。可在选区中 Shift 点击，把锚点放在想卡的瞬间。斜拖自动切换为选定频段，只比较矩形内的强弱变化。横拖保留当前频段。只听频段会带通试听同一时间段。切换到其他模式后不限制频率。换样本后需重新搜索。</p>
-<p>快速连击需手动选择，以选区内最强起音为参照，使用全频音频中的短促变化，图中仍显示低频。建议框住一击，起音门限 55%，最小间隔 50 ms。切换模式会重置筛选参数。自动判断根据选区选择算法，也可手动指定后重新搜索。低音脉冲比较 30–85 Hz 强弱变化，低音强度以样本峰值为基准。底鼓扫频比较三个频带的形状。相似度不是正确概率。鼓身强度用于排除较弱尾音，漏掉弱击可降低。最小间隔用于过滤重复点。删除只作用于播放头附近 50 ms 内最近的点。调节筛选保留修正，重新搜索和重选片段保留本曲手工标注。换歌或刷新会清空标注。刷新前请先导出。</p>
-<p>空格播放或暂停，左右方向键在匹配点间跳转。导出的时间从浏览器解码后音轨的开头计算，采样点以 44100 Hz 为基准。不同 MP3 解码器可能有少量起始偏移。建议优先使用 WAV 或 MP3。</p></details>
+<details><summary>如何取样和校正</summary><p>音频只在浏览器本地解码，并优先保留源文件原生采样率（如 44.1 / 48 kHz），左右声道按功率叠加避免反相抵消。点击「全频 30–12k」可切换 30–300 Hz 线性低频图与 30–12,000 Hz 对数全频图，用以框选军鼓、拍手、镲片或合成器起音。</p>
+<p>框住目标声音（50–500 ms）后，可直接拖动黄框四边与锚点线微调，或在框内按 Shift 点击放置锚点，也可点「吸附起音」自动对齐瞬态起点。在「选定频段」模式下，引擎会把框内划分为多个子带做二维时频匹配以抑制同频串点；「只听频段」会按对应带宽无混叠带通试听。黄线为样本，绿线为自动匹配，蓝线为手工补点，橙色短标为导入的参考真值。</p>
+<p>导入的用户音频会自动保存手工修正到浏览器本地存储；也可通过「导入标注」恢复之前导出的 JSON/CSV，或通过「对比参考」实时查看 ±30 ms 一对一匹配的精确率、召回率与中位时间偏差。空格播放或暂停，M 在播放头处补点，左右方向键在候选点间跳转。</p></details>
 <script id="engine" type="text/plain">@ENGINE@</script>
 <script id="song" type="text/plain">@SONG@</script>
 <script>@PREVIEW@
