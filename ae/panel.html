@@ -1,0 +1,16 @@
+<div id="aeBar">
+  <div class="row">
+    <strong>E Studio</strong><span class="spacer"></span>
+    <button id="capture" class="main">读取工作区</button>
+    <button id="inspect" disabled>预检标记</button>
+    <button id="commit" disabled>写入图层</button>
+  </div>
+  <div id="binding">打开合成，选中一个音频层，用 B / N 设置工作区。</div>
+  <output id="report" role="status">读取合成混音，标记只写入选中层。</output>
+</div>
+<section id="welcome">
+  <b>从一声鼓点开始</b>
+  <p>先读取工作区，在频谱上框住一声。拖动黄线对准起音，点击「搜索片段」。</p>
+  <p>播放并修正卡点，再预检写入位置。已有标记会保留，整次写入可在 AE 中一次撤销。</p>
+  <small>支持 0.2–180 秒。只分析单层时，请先在 AE 中独奏该层。渲染过程中请等待 AE 完成。</small>
+</section>
