@@ -118,6 +118,13 @@ function renderView(){
       if(local){g.fillRect(x(tRef)-1,h-33-16,2,16);g.fillRect(x(tRef)-4,h-33-5,8,5)}
       else g.fillRect(x(tRef),0,1.5,14);
     }
+    for(const neg of negatives){
+      const tNeg=(neg[0]+(pivot-left))/step;
+      if(local&&(tNeg<a||tNeg>a+span))continue;
+      g.fillStyle='#ff6b7a';
+      if(local){g.fillRect(x(tNeg)-1,h-33-12,2,12);g.fillRect(x(tNeg)-4,h-33-4,8,4)}
+      else g.fillRect(x(tNeg),h-12,1.5,12);
+    }
     for(const p of points){
       if(local&&(p.t<a||p.t>a+span))continue;
       g.fillStyle=p.manual?'#64caff':'#83ffca';

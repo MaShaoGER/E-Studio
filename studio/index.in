@@ -18,6 +18,7 @@ section{margin-top:13px;background:#191c21;border:1px solid #2b3038;border-radiu
 </section>
 <main id="main" hidden inert>
 <div class="row"><b>02　识别与标注</b><output id="window"></output><button id="changeClip">重选片段</button><span class="spacer"></span><small>时间按原曲显示 · M 标注</small></div>
+<div class="row" id="stemBar" hidden style="margin-top:10px"><button id="runStems" class="main">AI 分轨 (HTDemucs)</button><button class="stemBtn" data-stem="mix" aria-pressed="true">原混音</button><button class="stemBtn" data-stem="drums" disabled>纯鼓</button><button class="stemBtn" data-stem="bass" disabled>纯贝斯</button><button class="stemBtn" data-stem="vocals" disabled>纯人声</button><button class="stemBtn" data-stem="other" disabled>其他</button><label><input id="listenStem" type="checkbox"> 试听当前分轨</label><small id="stemStatus"></small></div>
 <section>
 <div class="row"><button class="main" id="play">▶ 播放</button><button id="prev">上一点</button><button id="next">下一点</button><b id="time"></b><span id="duration" class="muted"></span><span class="spacer"></span><b id="count">0</b> 个卡点</div>
 <canvas id="overview"></canvas>
@@ -36,7 +37,7 @@ section{margin-top:13px;background:#191c21;border:1px solid #2b3038;border-radiu
 <label class="block">提示音 <input id="tick" type="range" value="85"><output></output></label>
 <div class="row"><button id="solo">只听卡点</button><button id="original">只听原曲</button><button id="clear">恢复清晰混音</button></div></section>
 </div>
-<div class="row" id="edit"><button id="add">此处补点</button><button id="del">删除最近点</button><button id="undo">撤销修正</button><small id="changes"></small><span class="spacer"></span><label class="btn">导入标注<input hidden type="file" id="importFile" accept=".json,.csv"></label><label class="btn">对比参考<input hidden type="file" id="refFile" accept=".json,.csv"></label><button id="clearRef" hidden>清除参考</button><button id="csv">导出 CSV</button><button id="json">导出 JSON</button></div>
+<div class="row" id="edit"><button id="add">此处补点</button><button id="del">删除最近点</button><button id="undo">撤销修正</button><button id="addNeg">排除同类</button><button id="clearNeg" hidden>清除反例</button><small id="changes"></small><span class="spacer"></span><label class="btn">导入标注<input hidden type="file" id="importFile" accept=".json,.csv"></label><label class="btn">对比参考<input hidden type="file" id="refFile" accept=".json,.csv"></label><button id="clearRef" hidden>清除参考</button><button id="csv">导出 CSV</button><button id="json">导出 JSON</button></div>
 <div id="evalMetrics" hidden></div>
 </main>
 <details><summary>如何取样和校正</summary><p>音频只在浏览器本地解码，并优先保留源文件原生采样率（如 44.1 / 48 kHz），左右声道按功率叠加避免反相抵消。点击「全频 30–12k」可切换 30–300 Hz 线性低频图与 30–12,000 Hz 对数全频图，用以框选军鼓、拍手、镲片或合成器起音。</p>

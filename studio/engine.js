@@ -1,5 +1,5 @@
-// Worker. Dual-resolution stereo-safe spectrogram (30–300 Hz fine + 300–12k Hz log)
-// via Radix-2 FFT, plus 2D sub-band template matching.
+// Worker. Mid/Side-aware dual-resolution spectrogram (30–300 Hz fine + 300–12k Hz log)
+// via Radix-2 FFT, stabilized 2D sub-band matching, negative samples, and band-limited snap.
 function asChannels(x){
   return Array.isArray(x)?x:[x];
 }
@@ -81,16 +81,28 @@ const BIN_CENTERS=Float32Array.from({length:TOTAL_BINS},(_,b)=>
 );
 
 function analyze(input,sr){
-  const channels=asChannels(input),numCh=channels.length;
-  const lowCh=channels.map(ch=>downsample(ch,sr));
+  const rawChannels=asChannels(input),stereo=rawChannels.length>=2;
+  let msChannels=rawChannels;
+  if(stereo){
+    const L=rawChannels[0],R=rawChannels[1],len=L.length;
+    const M=new Float32Array(len),S=new Float32Array(len);
+    for(let i=0;i<len;i++){M[i]=.5*(L[i]+R[i]);S[i]=.5*(L[i]-R[i])}
+    msChannels=[M,S];
+  }
+  const lowCh=msChannels.map(ch=>downsample(ch,sr));
   const n=Math.ceil(lowCh[0].length/10)+1;
   const fft512=makeFFT(512),hann180=new Float64Array(180);
   for(let i=0;i<180;i++)hann180[i]=.5-.5*Math.cos(2*Math.PI*i/180);
 
-  const bands=[0,1,2].map(()=>new Float32Array(n)),spec=new Float32Array(n*TOTAL_BINS);
-  for(let c=0;c<numCh;c++){
+  const midBands=[0,1,2].map(()=>new Float32Array(n));
+  const totalBands=[0,1,2].map(()=>new Float32Array(n));
+  const midSpec=new Float32Array(n*TOTAL_BINS);
+  const sideSpec=stereo?new Float32Array(n*TOTAL_BINS):null;
+
+  for(let c=0;c<msChannels.length;c++){
     const y=lowCh[c],pad=new Float32Array(y.length+200);
     pad.set(y,90);
+    const targetSpec=c===0?midSpec:sideSpec;
     for(let j=0;j<n;j+=2){
       fft512.re.fill(0);fft512.im.fill(0);
       const off0=j*10;
@@ -102,18 +114,20 @@ function analyze(input,sr){
       fft512.transform();
       const pow0=fft512.pow,pow1=fft512.pow2;
       for(let b=0;b<LOW_BINS;b++){
-        const p=pow0[b+4]/numCh;
-        bands[b<7?0:b<18?1:2][j]+=p;
-        spec[j*TOTAL_BINS+b]+=p;
+        const p=pow0[b+4],bi=b<7?0:b<18?1:2;
+        if(c===0)midBands[bi][j]+=p;
+        totalBands[bi][j]+=p;
+        targetSpec[j*TOTAL_BINS+b]+=p;
       }
       if(j+1<n){
         for(let b=0;b<LOW_BINS;b++){
-          const p=pow1[b+4]/numCh;
-          bands[b<7?0:b<18?1:2][j+1]+=p;
-          spec[(j+1)*TOTAL_BINS+b]+=p;
+          const p=pow1[b+4],bi=b<7?0:b<18?1:2;
+          if(c===0)midBands[bi][j+1]+=p;
+          totalBands[bi][j+1]+=p;
+          targetSpec[(j+1)*TOTAL_BINS+b]+=p;
         }
       }
-      if(j%12000===0)postMessage({progress:Math.round(50*(c+j/n)/numCh)});
+      if(j%12000===0)postMessage({progress:Math.round(50*(c+j/n)/msChannels.length)});
     }
   }
 
@@ -133,8 +147,9 @@ function analyze(input,sr){
     return {type:'lerp',ka,kb,frac,norm:highScale};
   });
 
-  for(let c=0;c<numCh;c++){
-    const ch=channels[c],len=ch.length;
+  for(let c=0;c<msChannels.length;c++){
+    const ch=msChannels[c],len=ch.length;
+    const targetSpec=c===0?midSpec:sideSpec;
     for(let j=0;j<n;j+=2){
       fft1024.re.fill(0);fft1024.im.fill(0);
       const s0=Math.round(j*sr/400)-halfWin;
@@ -152,12 +167,9 @@ function analyze(input,sr){
         const map=binMaps[m];
         if(!map)continue;
         let p=0;
-        if(map.type==='range'){
-          for(let k=map.k0;k<=map.k1;k++)p+=pow0[k];
-        }else{
-          p=pow0[map.ka]*(1-map.frac)+pow0[map.kb]*map.frac;
-        }
-        spec[base0+m]+=p*map.norm/numCh;
+        if(map.type==='range'){for(let k=map.k0;k<=map.k1;k++)p+=pow0[k]}
+        else p=pow0[map.ka]*(1-map.frac)+pow0[map.kb]*map.frac;
+        targetSpec[base0+m]+=p*map.norm;
       }
       if(j+1<n){
         const base1=(j+1)*TOTAL_BINS+LOW_BINS;
@@ -165,31 +177,43 @@ function analyze(input,sr){
           const map=binMaps[m];
           if(!map)continue;
           let p=0;
-          if(map.type==='range'){
-            for(let k=map.k0;k<=map.k1;k++)p+=pow1[k];
-          }else{
-            p=pow1[map.ka]*(1-map.frac)+pow1[map.kb]*map.frac;
-          }
-          spec[base1+m]+=p*map.norm/numCh;
+          if(map.type==='range'){for(let k=map.k0;k<=map.k1;k++)p+=pow1[k]}
+          else p=pow1[map.ka]*(1-map.frac)+pow1[map.kb]*map.frac;
+          targetSpec[base1+m]+=p*map.norm;
         }
       }
-      if(j%12000===0)postMessage({progress:50+Math.round(50*(c+j/n)/numCh)});
+      if(j%12000===0)postMessage({progress:50+Math.round(50*(c+j/n)/msChannels.length)});
     }
   }
 
+  let midSum=0,totSum=0;
+  for(let b=0;b<3;b++){
+    for(let i=0;i<n;i++){midSum+=midBands[b][i];totSum+=totalBands[b][i]}
+  }
+  const useTotalBands=stereo&&midSum<.05*totSum;
+  const bands=useTotalBands?totalBands:midBands;
   for(const band of bands){
     const sorted=band.slice().sort(),v=Math.max(1e-14,sorted[Math.floor(.99*(n-1))]);
     for(let i=0;i<n;i++)band[i]=Math.min(1.3,Math.sqrt(band[i]/v));
   }
-  let top=0;
-  for(let i=0;i<spec.length;i++)if(spec[i]>top)top=spec[i];
-  const pixels=new Uint8Array(spec.length);
-  for(let i=0;i<spec.length;i++)pixels[i]=Math.max(0,255+56*Math.log10(spec[i]/(top||1)+1e-12));
-  spec.bins=TOTAL_BINS;
-  spec.lowBins=LOW_BINS;
-  spec.maxHz=12000;
-  spec.centers=BIN_CENTERS;
-  return {bands,pixels,spec};
+
+  let midTop=0,sideTop=0;
+  for(let i=0;i<midSpec.length;i++){
+    if(midSpec[i]>midTop)midTop=midSpec[i];
+    if(sideSpec&&sideSpec[i]>sideTop)sideTop=sideSpec[i];
+  }
+  const useSideView=stereo&&midTop<.05*sideTop;
+  const viewSpec=useSideView?sideSpec:midSpec;
+  const top=useSideView?sideTop:midTop;
+  const pixels=new Uint8Array(midSpec.length);
+  for(let i=0;i<midSpec.length;i++)pixels[i]=Math.max(0,255+56*Math.log10(viewSpec[i]/(top||1)+1e-12));
+
+  midSpec.bins=TOTAL_BINS;
+  midSpec.lowBins=LOW_BINS;
+  midSpec.maxHz=12000;
+  midSpec.centers=BIN_CENTERS;
+  if(sideSpec)midSpec.side=sideSpec;
+  return {bands,pixels,spec:midSpec};
 }
 
 function chooseMode(bands,left,right,mode){
@@ -198,16 +222,19 @@ function chooseMode(bands,left,right,mode){
   return peak[0]>1.3*peak[1]&&peak[1]<.42?'pulse':'kick';
 }
 
-function match(bands,left,right,pivot,mode='kick'){
-  const pulse=mode==='pulse';
-  const inputs=pulse?[bands[0]]:bands;
-  const n=bands[0].length,w=right-left;
+function nccCurve(inputs,left,right,pivot,n){
+  const w=right-left;
   const ref=inputs.map(b=>{
-    const z=b.slice(left,right),mean=z.reduce((a,v)=>a+v,0)/w;
-    return z.map(v=>v-mean);
+    const z=b.slice(left,right);
+    let mean=0;
+    for(let j=0;j<w;j++)mean+=z[j];
+    mean/=w;
+    for(let j=0;j<w;j++)z[j]-=mean;
+    return z;
   });
-  const energy=ref.reduce((a,z)=>a+z.reduce((s,v)=>s+v*v,0),0);
-  if(energy<1e-6)throw Error('选区变化太小，请换一声更清楚的低频冲击。');
+  let energy=0;
+  for(const z of ref)for(let j=0;j<w;j++)energy+=z[j]*z[j];
+  if(energy<1e-6)return null;
   const scores=new Float32Array(n);
   for(let i=0;i+w<=n;i++){
     let dot=0,e=0;
@@ -217,8 +244,37 @@ function match(bands,left,right,pivot,mode='kick'){
       for(let j=0;j<w;j++){const v=x[i+j];dot+=v*r[j];sum+=v;sq+=v*v}
       e+=Math.max(0,sq-sum*sum/w);
     }
-    scores[i+pivot-left]=Math.min(1,dot/(Math.sqrt(e*energy)+1e-9));
+    const k=i+pivot-left;
+    if(k>=0&&k<n)scores[k]=Math.min(1,dot/(Math.sqrt(e*energy)+1e-9));
   }
+  return scores;
+}
+
+function applyNegatives(scores,negCurves){
+  if(!negCurves.length)return;
+  for(let i=0;i<scores.length;i++){
+    let maxNeg=-1;
+    for(const neg of negCurves)if(neg[i]>maxNeg)maxNeg=neg[i];
+    if(maxNeg>scores[i]-.03)scores[i]*=.4;
+    else if(maxNeg>.55)scores[i]=Math.max(0,scores[i]-.6*(maxNeg-.55));
+  }
+}
+
+function match(bands,left,right,pivot,mode='kick',negatives=[]){
+  const pulse=mode==='pulse';
+  const inputs=pulse?[bands[0]]:bands;
+  const n=bands[0].length,w=right-left;
+  const scores=nccCurve(inputs,left,right,pivot,n);
+  if(!scores)throw Error('选区变化太小，请换一声更清楚的低频冲击。');
+  const negCurves=[];
+  for(const [nl,nr] of negatives){
+    if(nr-nl===w&&nl>=0&&nr<=n){
+      const ns=nccCurve(inputs,nl,nr,nl+(pivot-left),n);
+      if(ns)negCurves.push(ns);
+    }
+  }
+  applyNegatives(scores,negCurves);
+
   const peaks=[];
   const sample=bands[0].subarray(left,right);
   const strength=Math.max(...sample),contrast=strength-Math.min(...sample);
@@ -243,22 +299,35 @@ function match(bands,left,right,pivot,mode='kick'){
   return peaks.sort((a,b)=>b.v-a.v);
 }
 
-// Short, treble-weighted attacks across stereo channels. No beat grid or inferred hits.
+// Short, treble-weighted attacks. Mid-safe with automatic Side fallback for anti-phase audio.
 function transientEnvelope(input,sr){
-  const channels=asChannels(input),numCh=channels.length,len=channels[0].length;
-  const out=new Float32Array(Math.ceil(len*400/sr));
+  const raw=asChannels(input),stereo=raw.length>=2,len=raw[0].length;
+  const outMid=new Float32Array(Math.ceil(len*400/sr));
+  const outSide=stereo?new Float32Array(outMid.length):null;
   const half=Math.max(1,Math.round(.0025*sr));
-  for(let i=0;i<out.length;i++){
-    const c=Math.round(i*sr/400);
-    let power=0;
-    const j0=Math.max(1,c-half),j1=Math.min(len,c+half);
-    for(let ch=0;ch<numCh;ch++){
-      const x=channels[ch];
-      for(let j=j0;j<j1;j++){const diff=x[j]-x[j-1];power+=diff*diff}
+  let midPeak=0,sidePeak=0;
+  for(let i=0;i<outMid.length;i++){
+    const c=Math.round(i*sr/400),j0=Math.max(1,c-half),j1=Math.min(len,c+half);
+    if(stereo){
+      const L=raw[0],R=raw[1];
+      let pm=0,ps=0;
+      for(let j=j0;j<j1;j++){
+        const dm=.5*((L[j]-L[j-1])+(R[j]-R[j-1]));
+        const ds=.5*((L[j]-L[j-1])-(R[j]-R[j-1]));
+        pm+=dm*dm;ps+=ds*ds;
+      }
+      const vm=Math.sqrt(pm/(2*half)),vs=Math.sqrt(ps/(2*half));
+      outMid[i]=vm;outSide[i]=vs;
+      if(vm>midPeak)midPeak=vm;if(vs>sidePeak)sidePeak=vs;
+    }else{
+      const x=raw[0];
+      let p=0;
+      for(let j=j0;j<j1;j++){const d=x[j]-x[j-1];p+=d*d}
+      outMid[i]=Math.sqrt(p/(2*half));
     }
-    out[i]=Math.sqrt(power/(2*half*numCh));
   }
-  return out;
+  if(stereo&&midPeak<.05*sidePeak)return outSide;
+  return outMid;
 }
 
 function rollPeaks(env,left,right,pivot){
@@ -278,8 +347,7 @@ function rollPeaks(env,left,right,pivot){
   return peaks.sort((a,b)=>b.v-a.v);
 }
 
-// 2D multi-subband normalized cross-correlation inside the selected rectangle.
-function bandMatch(spec,left,right,pivot,lo,hi){
+function selectBins(spec,lo,hi){
   const totalBins=spec.bins||LOW_BINS,maxHz=spec.maxHz||300;
   if(!(lo>=30&&hi<=maxHz&&hi-lo>=15))throw Error('请在 30–'+maxHz+' Hz 内框选至少 15 Hz。');
   const selected=[];
@@ -305,26 +373,47 @@ function bandMatch(spec,left,right,pivot,lo,hi){
     }
   }
   if(!selected.length)throw Error('所选频段内无有效频点，请略微放宽上下限。');
+  return selected;
+}
 
-  const kSub=Math.min(4,Math.max(1,Math.floor(selected.length/2)));
-  const groups=Array.from({length:kSub},(_,g)=>{
-    const s=Math.floor(g*selected.length/kSub),e=Math.floor((g+1)*selected.length/kSub);
-    return selected.slice(s,e);
-  });
-
+// Blended 1D total envelope + balanced sub-band correlation with Mid/Side auto-pick.
+function bandMatch(spec,left,right,pivot,lo,hi,negatives=[]){
+  const totalBins=spec.bins||LOW_BINS;
+  const selected=selectBins(spec,lo,hi);
   const n=spec.length/totalBins,w=right-left;
-  const envs=groups.map(()=>new Float64Array(n)),tot=new Float64Array(n);
+
+  let activeSpec=spec;
+  if(spec.side){
+    let midE=0,sideE=0;
+    for(let i=left;i<right;i++){
+      const off=i*totalBins;
+      for(let u=0;u<selected.length;u++){
+        midE+=spec[off+selected[u]];
+        sideE+=spec.side[off+selected[u]];
+      }
+    }
+    if(sideE>1.5*midE)activeSpec=spec.side;
+  }
+
+  // Balance bins across wide bands (>2.5x octave span) by 99th percentile so bass doesn't drown treble.
+  const wide=hi/lo>2.5;
+  const binWeight=new Float64Array(selected.length).fill(1);
+  if(wide){
+    const tmp=new Float32Array(n);
+    for(let u=0;u<selected.length;u++){
+      const b=selected[u];
+      for(let i=0;i<n;i++)tmp[i]=activeSpec[i*totalBins+b];
+      tmp.sort();
+      binWeight[u]=1/Math.max(1e-12,tmp[Math.floor(.99*(n-1))]);
+    }
+  }
+
+  const tot=new Float64Array(n);
   for(let i=0;i<n;i++){
     const off=i*totalBins;
-    let totalE=0;
-    for(let g=0;g<kSub;g++){
-      let e=0;
-      const grp=groups[g];
-      for(let u=0;u<grp.length;u++)e+=spec[off+grp[u]];
-      envs[g][i]=Math.sqrt(e);
-      totalE+=e;
-    }
-    tot[i]=Math.sqrt(totalE);
+    let e=0;
+    for(let u=0;u<selected.length;u++)e+=activeSpec[off+selected[u]]*binWeight[u];
+    tot[i]=Math.sqrt(e);
   }
 
   const totRef=tot.subarray(left,right);
@@ -332,32 +421,53 @@ function bandMatch(spec,left,right,pivot,lo,hi){
   for(let j=0;j<w;j++){const v=totRef[j];if(v>top)top=v;if(v<low)low=v}
   if(top<1e-5||top-low<top*.06)throw Error('选区内的起伏不明显，请包含一次起音或衰减。');
 
-  const refs=envs.map(env=>{
-    const r=new Float64Array(w);
-    let mean=0;
-    for(let j=0;j<w;j++)mean+=env[left+j];
-    mean/=w;
-    for(let j=0;j<w;j++)r[j]=env[left+j]-mean;
-    return r;
-  });
-  let power=0;
-  for(let g=0;g<kSub;g++)for(let j=0;j<w;j++)power+=refs[g][j]*refs[g][j];
-  if(power<1e-10)throw Error('选区内的起伏不明显，请包含一次起音或衰减。');
-
-  const scores=new Float32Array(n),strength=new Float32Array(n);
-  for(let i=0;i+w<=n;i++){
-    let dot=0,e=0,max=0;
+  const kSub=Math.min(3,Math.max(1,Math.floor(selected.length/4)));
+  const subCurves=[];
+  if(kSub>1){
     for(let g=0;g<kSub;g++){
-      let sum=0,sq=0;
-      const env=envs[g],ref=refs[g];
-      for(let j=0;j<w;j++){const a=env[i+j];sum+=a;sq+=a*a;dot+=a*ref[j]}
-      e+=Math.max(0,sq-sum*sum/w);
+      const s=Math.floor(g*selected.length/kSub),e=Math.floor((g+1)*selected.length/kSub);
+      const env=new Float64Array(n);
+      for(let i=0;i<n;i++){
+        const off=i*totalBins;
+        let sum=0;
+        for(let u=s;u<e;u++)sum+=activeSpec[off+selected[u]]*binWeight[u];
+        env[i]=Math.sqrt(sum);
+      }
+      const sorted=Float64Array.from(env).sort();
+      const scale=1/Math.max(1e-9,sorted[Math.floor(.99*(n-1))]);
+      for(let i=0;i<n;i++)env[i]*=scale;
+      subCurves.push(env);
     }
-    for(let j=0;j<w;j++)if(tot[i+j]>max)max=tot[i+j];
-    if(e<.0225*power)continue;
-    const k=i+pivot-left;
-    scores[k]=Math.min(1,dot/Math.sqrt(power*e));
-    strength[k]=max/top;
+  }
+
+  function scoreBand(l,r,piv){
+    const sTot=nccCurve([tot],l,r,piv,n);
+    if(!sTot)return null;
+    if(kSub<=1)return sTot;
+    const sSub=nccCurve(subCurves,l,r,piv,n);
+    if(!sSub)return sTot;
+    const out=new Float32Array(n);
+    for(let i=0;i<n;i++)out[i]=.35*sTot[i]+.65*sSub[i];
+    return out;
+  }
+
+  const scores=scoreBand(left,right,pivot);
+  if(!scores)throw Error('选区内的起伏不明显，请包含一次起音或衰减。');
+
+  const negCurves=[];
+  for(const [nl,nr] of negatives){
+    if(nr-nl===w&&nl>=0&&nr<=n){
+      const ns=scoreBand(nl,nr,nl+(pivot-left));
+      if(ns)negCurves.push(ns);
+    }
+  }
+  applyNegatives(scores,negCurves);
+
+  const strength=new Float32Array(n);
+  for(let i=0;i+w<=n;i++){
+    let mx=0;
+    for(let j=0;j<w;j++)if(tot[i+j]>mx)mx=tot[i+j];
+    strength[i+pivot-left]=mx/top;
   }
 
   const peaks=[];
@@ -368,6 +478,44 @@ function bandMatch(spec,left,right,pivot,lo,hi){
   return peaks.sort((a,b)=>b.v-a.v);
 }
 
+function snapOnset(spec,bands,trans,left,right,hz,mode){
+  const s=Math.max(6,left),e=Math.min(bands[0].length-1,right);
+  if(e<=s)return left;
+  let env;
+  if(hz){
+    const totalBins=spec.bins||LOW_BINS,selected=selectBins(spec,hz[0],hz[1]);
+    const n=spec.length/totalBins;
+    let activeSpec=spec;
+    if(spec.side){
+      let midE=0,sideE=0;
+      for(let i=left;i<right;i++){
+        const off=i*totalBins;
+        for(let u=0;u<selected.length;u++){midE+=spec[off+selected[u]];sideE+=spec.side[off+selected[u]]}
+      }
+      if(sideE>1.5*midE)activeSpec=spec.side;
+    }
+    env=new Float32Array(n);
+    for(let i=0;i<n;i++){
+      const off=i*totalBins;
+      let sum=0;
+      for(let u=0;u<selected.length;u++)sum+=activeSpec[off+selected[u]];
+      env[i]=Math.sqrt(sum);
+    }
+  }else if(mode==='roll'){
+    env=trans;
+  }else{
+    env=Float32Array.from(bands[0],(v,i)=>v+bands[1][i]);
+  }
+  let best=s,bestRise=-1;
+  for(let j=s;j<Math.min(e,env.length);j++){
+    let lo=env[j-1];
+    for(let k=j-6;k<j-1;k++)if(env[k]<lo)lo=env[k];
+    const r=env[j]-lo;
+    if(r>bestRise){bestRise=r;best=j}
+  }
+  return best;
+}
+
 let bands,transients,spectrum;
 onmessage=({data})=>{
   try{
@@ -376,19 +524,22 @@ onmessage=({data})=>{
       transients=transientEnvelope(input,data.sr);
       const result=analyze(input,data.sr);
       bands=result.bands;spectrum=result.spec;
-      const transCopy=transients.slice();
       postMessage({
         pixels:result.pixels,
         bins:TOTAL_BINS,
         lowBins:LOW_BINS,
         maxHz:12000,
-        centers:BIN_CENTERS,
-        transients:transCopy
-      },[result.pixels.buffer,transCopy.buffer]);
+        centers:BIN_CENTERS
+      },[result.pixels.buffer]);
+    }else if(data.snap){
+      const [l,r]=data.snap;
+      const snapFrame=snapOnset(spectrum,bands,transients,l,r,data.hz,data.mode);
+      postMessage({snapFrame,id:data.id});
     }else{
       const [left,right,pivot]=data.selection;
       const mode=chooseMode(bands,left,right,data.mode);
-      const peaks=mode==='band'?bandMatch(spectrum,left,right,pivot,...data.hz):mode==='roll'?rollPeaks(transients,left,right,pivot):match(bands,left,right,pivot,mode);
+      const neg=data.negatives||[];
+      const peaks=mode==='band'?bandMatch(spectrum,left,right,pivot,...data.hz,neg):mode==='roll'?rollPeaks(transients,left,right,pivot):match(bands,left,right,pivot,mode,neg);
       postMessage({peaks,mode,id:data.id});
     }
   }catch(e){postMessage({error:e.message,id:data.id})}

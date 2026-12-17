@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+.cache/
 *.mp3
 *.wav
 *.flac
