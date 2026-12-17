@@ -521,10 +521,11 @@ function startClip(a,b){
   const demo=example&&a===Math.round(example[0]*rate)&&b===Math.round(example[1]*rate)?example:null;
   $('main').inert=true;pixels=null;template=null;peaks=[];points=[];savedHz=null;activeMode=null;
   negatives=[];stemBuffers=null;activeStem='mix';stemSwitching=false;
-  updateNegUI();updateStemButtons();$('stemStatus').textContent='';
+  updateNegUI();$('stemStatus').textContent='';
   edited=historyEdits.filter(e=>e.sample>=a&&e.sample<b).map(e=>({...e,t:(e.sample-a)/rate}));
   track=new AudioBuffer({length:b-a,sampleRate:rate,numberOfChannels:song.numberOfChannels});
   for(let c=0;c<track.numberOfChannels;c++)track.copyToChannel(song.getChannelData(c).subarray(a,b),c);
+  updateStemButtons();
   duration=track.duration;overview=waveform(track,1800);pos=0;setFollow(true);
   $('duration').textContent='/ '+clock(duration);
   $('window').textContent=stamp(a/rate)+' – '+stamp(b/rate);
