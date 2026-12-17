@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.ogg
+*.npz
+E-Studio.html
+E-Studio-blank.html
+results/**/listen.html

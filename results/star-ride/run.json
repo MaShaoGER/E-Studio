@@ -1,0 +1,16 @@
+{
+  "sr": 44100,
+  "start_sample": 4061610,
+  "end_sample": 4943610,
+  "anchor": 92.27,
+  "sha256": "6d67b1aa4b61e79c0508f31ad5d1bb24e1a660fa9c2f03034f6fbc72da4ac699",
+  "counts": {
+    "A": 99,
+    "B": 92,
+    "E": 76
+  },
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "soundfile": "0.14.0",
+  "elapsed_s": 0.2608974161557853
+}

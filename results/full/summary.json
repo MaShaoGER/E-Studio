@@ -1,0 +1,52 @@
+{
+  "source": "EmoCosine,mami - Star Ride (feat. mami).mp3",
+  "sha256": "6d67b1aa4b61e79c0508f31ad5d1bb24e1a660fa9c2f03034f6fbc72da4ac699",
+  "sample_rate": 44100,
+  "source_samples": 7805423,
+  "source_duration_seconds": 176.9937188208617,
+  "count": 299,
+  "anchor_seconds": 92.27,
+  "anchor_frame_seconds": 92.27,
+  "template_start_ms": -25.0,
+  "template_end_ms": 105.0,
+  "similarity_threshold": 0.65,
+  "body_threshold": 0.35,
+  "analysis_rate": 4000,
+  "analysis_hop_samples": 10,
+  "normalization_percentile": 99,
+  "bands_hz": [
+    [
+      30,
+      85
+    ],
+    [
+      85,
+      170
+    ],
+    [
+      170,
+      300
+    ]
+  ],
+  "band_percentiles": [
+    0.7273009419441223,
+    0.46135199069976807,
+    0.31932950019836426
+  ],
+  "render_peaks": {
+    "E-clear": 0.6468215480446815,
+    "E-clicks": 0.526995849609375
+  },
+  "excerpt_comparison": {
+    "start_sample": 4061610,
+    "end_sample": 4943610,
+    "reference_count": 76,
+    "full_count_in_excerpt": 76,
+    "tolerance_ms": 10,
+    "matched": 76,
+    "matched_at_same_sample": 50,
+    "max_absolute_shift_ms": 5.011337868480726,
+    "missed_source_samples": [],
+    "added_source_samples": []
+  }
+}
