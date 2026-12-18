@@ -25,8 +25,8 @@ E Studio 是一款面向 **Adobe After Effects 2022–2026**（Windows / macOS�
 
 从 [Releases](https://github.com/MaShaoGER/E-Studio/releases) 下载发行压缩包（或从源码执行 `python3 ae/build.py --dist` 生成 `dist/E-Studio/`），解压后：
 
-- **Windows**：双击运行 `install-win.bat`（自动复制扩展至 `%APPDATA%\Adobe\CEP\extensions\com.legendaryshao.estudio`，并为 `CSXS.11` / `CSXS.12` 开启 `PlayerDebugMode=1`）。
-- **macOS**：双击运行 `install-mac.command`（如提示未知开发者，请在访达右键 → 打开；脚本会复制到 `~/Library/Application Support/Adobe/CEP/extensions/com.legendaryshao.estudio` 并开启 `PlayerDebugMode=1`）。
+- **Windows**：双击运行 `install-win.bat`（自动复制扩展至 `%APPDATA%\Adobe\CEP\extensions\com.legendaryshao.estudio`，清理旧版 `estudio` 目录防止冲突，并为 `CSXS.11` / `12` / `13` 开启 `PlayerDebugMode=1`）。
+- **macOS**：双击运行 `install-mac.command`（如提示未知开发者，请在访达右键 → 打开；脚本会清理旧版 `estudio` 目录、复制到 `~/Library/Application Support/Adobe/CEP/extensions/com.legendaryshao.estudio` 并开启 `CSXS.11` / `12` / `13` 的 `PlayerDebugMode=1`）。
 
 安装完成后**重启 After Effects**，在顶部菜单打开 **「窗口 → 扩展 → E Studio」**。
 
@@ -65,6 +65,7 @@ E Studio 是一款面向 **Adobe After Effects 2022–2026**（Windows / macOS�
 - **AI 模型存储目录 & 下载源**：支持切换 `hf-mirror.com`（国内推荐）、`HuggingFace 官方源` 或自定义直链；支持断点续传、取消下载与导入本地已有的 `htdemucs_fp16weights.onnx`（158 MB）。
 - **工作区混音缓存**：可开关自动缓存、更换缓存目录、查看占用空间并一键清空全部缓存。
 - **图层标记文字**：默认写入 `"节奏命中"`，可改为任意自定义文字或留空（写入无文字纯标记）。
+- **版本更新**：设置底部显示当前版本号，点击「检查更新」可对比 GitHub Releases 最新版本；升级时直接覆盖安装新版即可，用户配置、混音缓存与已下载模型均自动保留。
 
 ---
 

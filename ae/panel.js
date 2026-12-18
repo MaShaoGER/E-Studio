@@ -1,5 +1,6 @@
 (() => {
   const cep = window.__adobe_cep__, fs = window.cep?.fs;
+  const APP_VERSION = '@APP_VERSION@';
   // CEP may forward editing shortcuts to AE before Chromium gets keydown.
   try{
     const mod=/Mac/.test(navigator.platform)?'metaKey':'ctrlKey';
@@ -255,6 +256,38 @@
     }
   };
   $('setMarkerComment').onchange=()=>saveSettingsPatch({markerComment:$('setMarkerComment').value});
+  let latestReleaseUrl='https://github.com/MaShaoGER/E-Studio/releases';
+  function openExternalUrl(url){
+    if(cep?.openURLInDefaultBrowser){
+      try{cep.openURLInDefaultBrowser(url);return;}catch(_){}
+    }
+    window.open(url,'_blank','noopener');
+  }
+  $('openRelease').onclick=()=>openExternalUrl(latestReleaseUrl);
+  $('checkUpdate').onclick=async()=>{
+    const btn=$('checkUpdate'),status=$('updateStatus'),openBtn=$('openRelease');
+    btn.disabled=true;
+    status.classList.remove('error');
+    status.textContent='正在检查最新版本…';
+    openBtn.hidden=true;
+    try{
+      const info=await checkLatestRelease(req,{currentVersion:APP_VERSION});
+      latestReleaseUrl=info.releaseUrl;
+      if(info.hasUpdate){
+        status.textContent='发现新版 v'+info.latestVersion;
+        openBtn.hidden=false;
+      }else{
+        status.textContent='已是最新版 (v'+info.currentVersion+')';
+      }
+    }catch(e){
+      latestReleaseUrl='https://github.com/MaShaoGER/E-Studio/releases';
+      status.classList.add('error');
+      status.textContent=e.message;
+      openBtn.hidden=false;
+    }finally{
+      btn.disabled=false;
+    }
+  };
 
   $('downloadModel').onclick=async()=>{
     if(downloadJob||!req)return;

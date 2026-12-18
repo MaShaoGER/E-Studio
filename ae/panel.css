@@ -17,6 +17,8 @@
 .setInput{flex:1;min-width:140px}
 #modelProgress{width:100%;height:7px;margin-top:6px;accent-color:#93f5c8}
 #modelHint{display:block;margin-top:4px;overflow-wrap:anywhere}
+#updateStatus{overflow-wrap:anywhere}
+#updateStatus.error{color:#ffc18b}
 .disclaimer{color:#9aa3b2;font-size:11px;margin:8px 0 0}
 #stemBar{padding:7px;background:#292b30;border-radius:5px;flex-wrap:wrap}
 #stemBar .stemBtn[aria-pressed=true]{background:#96f6cf;color:#12291e}

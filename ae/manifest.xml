@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.3.0" ExtensionBundleName="E Studio">
-  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.3.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.3.1" ExtensionBundleName="E Studio">
+  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.3.1"/></ExtensionList>
   <ExecutionEnvironment>
     <HostList><Host Name="AEFT" Version="[22.0,99.9]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>

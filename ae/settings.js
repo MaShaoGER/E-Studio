@@ -127,3 +127,75 @@ function resolveExtensionDir(req,cep){
   }catch(_){}
   return '.';
 }
+
+function compareSemver(a,b){
+  const parse=v=>String(v||'').trim().replace(/^v/i,'').split(/[-+]/)[0].split('.').slice(0,3).map(n=>{
+    const x=parseInt(n,10);
+    return Number.isFinite(x)?x:0;
+  });
+  const pa=parse(a),pb=parse(b);
+  for(let i=0;i<3;i++){
+    const da=pa[i]||0,db=pb[i]||0;
+    if(da>db)return 1;
+    if(da<db)return -1;
+  }
+  return 0;
+}
+
+const DEFAULT_RELEASES_URL='https://github.com/MaShaoGER/E-Studio/releases';
+const DEFAULT_RELEASE_API='https://api.github.com/repos/MaShaoGER/E-Studio/releases/latest';
+
+function checkLatestRelease(req,{currentVersion='0.0.0',apiUrl=DEFAULT_RELEASE_API,timeoutMs=12000}={}){
+  if(!req)return Promise.reject(Error('当前环境不支持网络检查更新'));
+  const http=safeNodeRequire(req,'http'),https=safeNodeRequire(req,'https'),urlMod=safeNodeRequire(req,'url');
+  if(!http||!https||!urlMod?.URL)return Promise.reject(Error('缺少网络模块，无法检查更新'));
+
+  const fetchJson=(targetUrl,hops)=>new Promise((resolve,reject)=>{
+    let parsed;
+    try{parsed=new urlMod.URL(targetUrl)}catch(_){return reject(Error('更新检查地址无效'))}
+    const client=parsed.protocol==='http:'?http:https;
+    const request=client.get(targetUrl,{
+      headers:{
+        'User-Agent':'E-Studio/'+(currentVersion||'0.3.1'),
+        'Accept':'application/vnd.github+json'
+      }
+    },res=>{
+      const code=res.statusCode||0;
+      if([301,302,303,307,308].includes(code)&&res.headers.location){
+        res.resume();
+        if(hops>=5)return reject(Error('检查更新重定向次数过多'));
+        return resolve(fetchJson(new urlMod.URL(res.headers.location,targetUrl).href,hops+1));
+      }
+      const chunks=[];
+      res.on('data',chunk=>chunks.push(chunk));
+      res.on('error',reject);
+      res.on('end',()=>{
+        if(code===403)return reject(Error('GitHub API 请求受限，请稍后重试或直接查看 Releases 页面'));
+        if(code===404)return reject(Error('暂未找到已发布的版本信息'));
+        if(code!==200)return reject(Error('检查更新失败 (HTTP '+code+')'));
+        try{
+          const text=Buffer.concat(chunks).toString('utf8');
+          resolve(JSON.parse(text));
+        }catch(_){
+          reject(Error('更新信息解析失败'));
+        }
+      });
+    });
+    request.setTimeout?.(timeoutMs,()=>request.destroy(Error('检查更新超时，请检查网络连接')));
+    request.on('error',reject);
+  });
+
+  return fetchJson(apiUrl,0).then(data=>{
+    const rawTag=String(data?.tag_name||data?.name||'').trim();
+    if(!rawTag)throw Error('返回的版本信息缺少版本号');
+    const latestVersion=rawTag.replace(/^v/i,'');
+    const current=String(currentVersion||'0.0.0').trim().replace(/^v/i,'');
+    return {
+      hasUpdate:compareSemver(latestVersion,current)>0,
+      currentVersion:current,
+      latestVersion,
+      releaseUrl:String(data?.html_url||DEFAULT_RELEASES_URL),
+      title:String(data?.name||rawTag)
+    };
+  });
+}

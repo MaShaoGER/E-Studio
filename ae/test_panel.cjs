@@ -98,9 +98,11 @@ const {pathToFileURL}=require('node:url');
  assert(!(await page.isDisabled('#commit')));
  assert.equal(await run(()=>captures),1);
 
- // Settings panel & custom marker comment invalidation
+ // Settings panel, version label & custom marker comment invalidation
  await click('toggleSettings');
  assert.equal(await run(()=>$('settingsPanel').hidden),false);
+ assert.equal(await page.innerText('#appVersion'),'当前版本 v0.3.1');
+ assert(await page.isVisible('#checkUpdate'));
  await page.fill('#setMarkerComment','重拍');
  await page.dispatchEvent('#setMarkerComment','change');
  assert(await page.isDisabled('#commit'),'changing marker comment must require re-preview');

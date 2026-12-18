@@ -5,6 +5,7 @@ import argparse
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import tarfile
 import urllib.request
@@ -59,7 +60,15 @@ def render_app_js(studio: Path) -> str:
     return app
 
 
-def render_panel_html(here: Path, studio: Path) -> str:
+def read_manifest_version(manifest_path: Path) -> str:
+    text = manifest_path.read_text(encoding="utf-8")
+    m = re.search(r'ExtensionBundleVersion="([^"]+)"', text)
+    if not m:
+        raise RuntimeError(f"Missing ExtensionBundleVersion in {manifest_path}")
+    return m.group(1)
+
+
+def render_panel_html(here: Path, studio: Path, version: str) -> str:
     html = (studio / "index.in").read_text(encoding="utf-8")
     html = html.replace("@PANEL_CSS@", (here / "panel.css").read_text(encoding="utf-8"))
     html = html.replace("@PANEL_HTML@", (here / "panel.html").read_text(encoding="utf-8"))
@@ -70,7 +79,8 @@ def render_panel_html(here: Path, studio: Path) -> str:
         (here / name).read_text(encoding="utf-8")
         for name in ("pcm.js", "cache.js", "settings.js", "stems.js", "panel.js")
     )
-    return html.replace("@PANEL_SCRIPTS@", f"<script>\n{panel_scripts}\n</script>")
+    html = html.replace("@PANEL_SCRIPTS@", f"<script>\n{panel_scripts}\n</script>")
+    return html.replace("@APP_VERSION@", version)
 
 
 def build(dist: bool = False) -> Path:
@@ -89,8 +99,9 @@ def build(dist: bool = False) -> Path:
     host = (here / "bridge.jsx").read_text(encoding="utf-8")
     for name in ("audio", "markers"):
         host = host.replace("// @" + name.upper() + "@", (here / f"{name}.jsx").read_text(encoding="utf-8"))
+    version = read_manifest_version(here / "manifest.xml")
     (out / "host.jsx").write_text(host, encoding="utf-8")
-    (out / "index.html").write_text(render_panel_html(here, studio), encoding="utf-8")
+    (out / "index.html").write_text(render_panel_html(here, studio, version), encoding="utf-8")
 
     if dist:
         dist_dir = root / "dist" / "E-Studio"

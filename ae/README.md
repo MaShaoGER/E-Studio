@@ -1,4 +1,4 @@
-# E Studio · AE 面板技术与开发说明 (0.3.0)
+# E Studio · AE 面板技术与开发说明 (0.3.1)
 
 面向最终用户的安装与快速上手请看仓库根目录 [README.md](../README.md)。本文档记录面板架构、兼容性设计、存储路径与自动化测试方式。
 
@@ -14,8 +14,9 @@
   - `ae/build.py` 仅使用 Python 标准库，首次构建自动下载缓存 `onnxruntime-web@1.18.0`（`ort.wasm.min.js`、`ort-wasm-simd.wasm`、`ort-wasm.wasm`）至 `.cache/vendor/ort-1.18.0/` 并打入扩展 `vendor/` 目录。
   - `ae/stems.js` 在运行时检测 WASM SIMD 支持情况，通过 `OfflineAudioContext` 在主线程完成原生采样率 ↔ 44.1 kHz 重采样，并在独立 `Blob:` Web Worker 内以 `wasm` 后端执行 `htdemucs_fp16weights.onnx` 四轨分块推理（7.8s 窗、25% 重叠线性交叉淡入淡出）。
   - 面板内通过 CEP Node `http`/`https` 流式下载模型（支持重定向、`Range` 断点续传、SHA-256 校验 `d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a`）或导入本地 `.onnx` 文件。
-- **用户目录配置与缓存（无构建路径硬编码）**：
-  - `ae/settings.js` 将配置、模型目录与混音缓存默认存入用户目录（Windows `%APPDATA%\E-Studio` / `%LOCALAPPDATA%\E-Studio`，macOS `~/Library/Application Support/E-Studio` 与 `~/Library/Caches/E-Studio/audio`，若检测到旧路径 `~/.cache/e-studio/models/htdemucs_fp16weights.onnx` 会自动沿用）。
+- **用户目录配置与更新检查（无构建路径硬编码）**：
+  - `ae/settings.js` 将配置、模型目录与混音缓存默认存入用户目录（Windows `%APPDATA%\E-Studio` / `%LOCALAPPDATA%\E-Studio`，macOS `~/Library/Application Support/E-Studio` 与 `~/Library/Caches/E-Studio/audio`，若检测到旧路径 `~/.cache/e-studio/models/htdemucs_fp16weights.onnx` 会自动沿用），并提供 `compareSemver` 与 `checkLatestRelease` 对接 GitHub Releases 手动检查更新。
+  - `ae/install-mac.command` / `ae/install-win.bat` 安装时会自动清理旧版 `estudio` 目录防止同 ID 冲突，并为 `CSXS.11–13` 开启 `PlayerDebugMode=1`。
 - **框选、编辑与标记写回**：
   - `studio/nav.js` / `editor.js` / `render.js` 提供频谱框选、限定范围搜索、点位拖拽/多选/批删/`±1 帧`微调与撤销重做。
   - `ae/bridge.jsx` / `audio.jsx` / `markers.jsx` 支持无选层读取工作区（0.2–180 秒）、跨合成/跨帧率预检与写入自定义标记文本，整批写入包在单个 AE `UndoGroup` 内并具备写入回滚校验。

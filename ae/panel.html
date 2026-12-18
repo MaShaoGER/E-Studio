@@ -67,6 +67,12 @@
       <label class="setLabel" for="setMarkerComment">标记文字</label>
       <input id="setMarkerComment" class="setInput" type="text" placeholder="留空则写入无文字标记">
     </div>
+    <div class="row setRow" id="updateRow">
+      <span id="appVersion" class="muted">当前版本 v@APP_VERSION@</span>
+      <button id="checkUpdate" type="button">检查更新</button>
+      <button id="openRelease" class="main" type="button" hidden>前往下载页</button>
+      <output id="updateStatus"></output>
+    </div>
     <small class="disclaimer">提示：本插件由 AI 生成，读取工作区和写入标记前请先保存 AE 工程；主包不对 AE 崩溃或数据丢失承担责任。</small>
   </div>
 </section>
