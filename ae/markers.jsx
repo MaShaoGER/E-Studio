@@ -1,36 +1,36 @@
-function esMarkers(comp, layer, times, write) {
+function esMarkers(comp, layer, times, write, origin, length, plan) {
     function isTime(value) {
         return typeof value === "number" && isFinite(value);
     }
 
-    if (!comp || !layer || !layer.hasAudio || !layer.containingComp ||
+    if (!comp || !layer || !layer.containingComp ||
         layer.containingComp.id !== comp.id) {
-        throw new Error("请选择当前合成中的音频图层。");
+        throw new Error("请选择当前合成中的图层。");
     }
     if (layer.locked) {
-        throw new Error("请先解锁音频图层。");
+        throw new Error("请先解锁图层。");
     }
     if (!(times instanceof Array) || typeof write !== "boolean") {
         throw new Error("标记请求无效。");
     }
     var markers = layer.marker;
     if (!markers) {
-        throw new Error("无法访问音频图层的标记。");
+        throw new Error("无法访问图层的标记。");
     }
 
     var frameDuration = comp.frameDuration;
-    var workStart = comp.workAreaStart;
-    var workDuration = comp.workAreaDuration;
+    var workStart = origin === undefined ? comp.workAreaStart : origin;
+    var workDuration = length === undefined ? comp.workAreaDuration : length;
     if (!isTime(frameDuration) || frameDuration <= 0 ||
         !isTime(workStart) || !isTime(workDuration) || workDuration <= 0 ||
         !isTime(comp.duration) || comp.duration <= 0 ||
         !isTime(layer.inPoint) || !isTime(layer.outPoint) || layer.outPoint <= layer.inPoint) {
-        throw new Error("合成或音频图层的时间范围无效。");
+        throw new Error("合成或图层的时间范围无效。");
     }
 
     var markerSource = "audio-spectrum";
-    var rangeStart = Math.max(0, workStart, layer.inPoint);
-    var rangeEnd = Math.min(comp.duration, workStart + workDuration, layer.outPoint);
+    var rangeStart = Math.max(0, layer.inPoint, origin === undefined ? workStart : 0);
+    var rangeEnd = Math.min(comp.duration, layer.outPoint, length === undefined ? workStart + workDuration : comp.duration);
     var boundaryTolerance = 1e-9;
     var readbackTolerance = frameDuration * 0.0001;
 
@@ -86,6 +86,7 @@ function esMarkers(comp, layer, times, write) {
         pending.push({time: time, eventId: eventId, localTime: localTime, compositionTime: compositionTime});
     }
 
+    if (plan) for (i = 0; i < pending.length; i++) plan.push(pending[i].eventId);
     if (!write || !pending.length) {
         return result;
     }

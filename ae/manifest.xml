@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.1.0" ExtensionBundleName="E Studio">
-  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.1.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.2.0" ExtensionBundleName="E Studio">
+  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.2.0"/></ExtensionList>
   <ExecutionEnvironment>
     <HostList><Host Name="AEFT" Version="[26.0,26.99]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
@@ -8,7 +8,9 @@
   </ExecutionEnvironment>
   <DispatchInfoList><Extension Id="com.legendaryshao.estudio.panel">
     <DispatchInfo>
-      <Resources><MainPath>./index.html</MainPath><ScriptPath>./host.jsx</ScriptPath></Resources>
+      <Resources><MainPath>./index.html</MainPath><ScriptPath>./host.jsx</ScriptPath>
+        <CEFCommandLine><Parameter>--enable-nodejs</Parameter></CEFCommandLine>
+      </Resources>
       <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
       <UI><Type>Panel</Type><Menu>E Studio</Menu><Geometry>
         <Size><Width>820</Width><Height>720</Height></Size>

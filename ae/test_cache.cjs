@@ -1,0 +1,18 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=fs.mkdtempSync(path.resolve('.cache/audio-test-'));
+const open=new Function('require','root',fs.readFileSync('ae/cache.js','utf8')+'\nreturn audioCache(require,root)');
+const a=['Comp','','2','8','30','a.aep','5','signature'];
+const store=open(require,root),wav=Buffer.from('sample audio');
+const item=store.save(a,wav);
+const reopened=open(require,root);
+assert.equal(reopened.list().length,1);
+assert.deepEqual(Buffer.from(reopened.read(item)),wav);
+assert.equal(store.key(a),item.key);
+assert.notEqual(store.key([...a.slice(0,5),'b.aep','5']),item.key);
+assert.throws(()=>store.save(a.map((x,i)=>i===5?'':x),wav));
+fs.writeFileSync(path.join(root,item.key+'.wav'),'broken');
+assert.throws(()=>store.read(item),/损坏/);
+store.remove(item);
+assert.equal(store.list().length,0);
+fs.rmdirSync(root);
+console.log('Cache isolation, restart, damage and cleanup passed');

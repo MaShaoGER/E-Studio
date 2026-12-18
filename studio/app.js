@@ -7,6 +7,12 @@ let gen=0,job=0,worker,track,filename,duration,overview,pixels,span,center,pos=0
 let activeMode,requestedMode,peaks=[],points=[],edited=[],ac,source,gMusic,gTick,origin,playing=false,excerpt=false;
 let refSongSeconds=[],refPoints=[],negatives=[],hasUserFile=false;
 let stemBuffers=null,activeStem='mix',aiAvailable=false,stemSwitching=false;
+let localSeparator=null;
+const views=new Map(),resultsByStem=new Map();
+let switchingTo=null;
+function searchKey(){
+  return JSON.stringify([values(),hz(),$('mode').value,negatives,analysisRange]);
+}
 let clickNodes=[],cueTimer=0,scheduledUntil=0,cueBuffer=null;
 const msg=s=>$('msg').textContent=s;
 let savedHz,previewStart=0;
@@ -146,12 +152,21 @@ function jump(d){
   const t=current(),p=d>0?points.find(p=>p.t>t+.002):points.findLast(p=>p.t<t-.002);
   if(p)seek(p.t);
 }
-function search(){
+function refreshMode(){
+  if(!activeMode){
+    $('scoreLabel').textContent='相似度';$('activeMode').textContent='';$('gate').textContent='强度';return;
+  }
+      $('scoreLabel').textContent=activeMode==='roll'?'起音门限':'相似度';
+      $('activeMode').textContent=savedHz?savedHz.join('–')+' Hz':activeMode==='roll'?'快速连击 · 短时起音':activeMode==='pulse'?'低音脉冲 · 30–85 Hz':'底鼓扫频 · 三频带';
+      $('gate').textContent=savedHz?'相对强度':activeMode==='roll'?'相对响度':activeMode==='pulse'?'低音强度':'鼓身强度';
+}
+function search(before){
   const [a,b,c]=values();
   if(![a,b,c].every(Number.isFinite)||a<0||b>duration*step||b-a<20||b-a>200||c<a||c>=b)
     return msg('样本长度需为 50–500 ms，锚点要在选区内且早于终点。');
   if(limited()&&!validBand())return msg('请在 30–'+viewMaxHz()+' Hz 内框选至少 15 Hz。');
   const w=b-a,validNeg=negatives.filter(([nl,nr])=>nr-nl===w&&nl>=0&&nr<=Math.floor(duration*step));
+  pendingSearch={state:before?.result?before:snapshot('搜索',true),auto:before===false};
   msg('正在匹配片段…');$('search').disabled=true;
   worker.postMessage({hz:hz(),mode:$('mode').value,selection:[a,b,c],negatives:validNeg,id:++job});
 }
@@ -216,6 +231,7 @@ function updateNegUI(){
   btn.hidden=!negatives.length;
   btn.textContent='清除反例 ('+negatives.length+')';
 }
+@EDITOR@
 let refreshTimer;
 function filter(){
   if(!pixels)return;
@@ -228,13 +244,16 @@ function filter(){
     skip.fill(1,Math.max(0,p.i-gap+1),p.i+gap);
     if(p.body>=+$('body').value/100)points.push({t:p.i/step,similarity:p.v,manual:false});
   }
+  const bySample=new Map(points.map(p=>[sampleOf(p),p]));
   for(const e of edited){
-    points=points.filter(p=>Math.abs(p.t-e.t)>.001);
-    if(e.add)points.push({t:e.t,manual:true,similarity:null});
+    if(e.stem&&e.stem!==activeStem)continue;
+    bySample.delete(e.sample);
+    if(e.add)bySample.set(e.sample,{t:e.t,manual:true,similarity:null});
   }
+  points=Array.from(bySample.values());
   points.sort((a,b)=>a.t-b.t);
   for(const k of ['csv','json','del'])$(k).disabled=!points.length;
-  $('undo').disabled=!edited.length;
+  selectionUI();
   $('count').textContent=points.length;$('changes').textContent=edited.length+' 次修正';
   updateEval();
   clearTimeout(refreshTimer);
@@ -258,8 +277,9 @@ function loadDraft(){
     if(!raw)return [];
     const obj=JSON.parse(raw);
     if(!Array.isArray(obj?.historyEdits))return [];
+    editId=Math.max(editId,...obj.historyEdits.map(e=>Number(e.group)||0));
     return obj.historyEdits.filter(e=>Number.isInteger(e.sample)&&typeof e.add==='boolean').map(e=>({
-      uid:++editId,sample:e.sample,add:e.add
+      uid:++editId,sample:e.sample,add:e.add,stem:e.stem,group:e.group
     }));
   }catch(_){return []}
 }
@@ -269,10 +289,7 @@ function edit(add){
   if(add&&near&&Math.abs(near.t-t)<.001)return msg('这里已有卡点。');
   if(!add&&(!near||Math.abs(near.t-t)>.05))return msg('50 ms 内没有卡点，请用上一点或下一点定位。');
   if(add&&t>=duration)return;
-  const time=add?t:near.t;
-  const event={uid:++editId,sample:first+Math.round(time*rate),t:time,add};
-  edited.push(event);historyEdits.push({uid:event.uid,sample:event.sample,add});
-  saveDraft();filter();msg(add?'已补点。':'已删除最近点。');
+  commitEdit(add?'补点':'删除卡点',add?[]:[near],add?sampleAt(t):null);
 }
 function addNegative(){
   const [a,b,c]=values();
@@ -283,9 +300,10 @@ function addNegative(){
   const pivFrame=Math.round(targetT*step);
   const nl=pivFrame-(c-a),nr=nl+(b-a);
   if(nl<0||nr>Math.floor(duration*step))return msg('反例位置超出片段范围。');
-  negatives.push([nl,nr]);
+  const before=snapshot("排除同类",true);
+  negatives=negatives.concat([[nl,nr]]);
   updateNegUI();
-  search();
+  search(before);
 }
 function save(type){
   const entries=points.map(p=>{
@@ -435,37 +453,52 @@ function updateStemButtons(){
   }
   $('runStems').disabled=!track||!aiAvailable;
 }
-function sendBufferToWorker(buf){
+function sendBufferToWorker(buf,stem="mix"){
   const channels=[];
   for(let c=0;c<buf.numberOfChannels;c++)channels.push(buf.getChannelData(c).slice());
-  worker.postMessage({channels,sr:rate},channels.map(c=>c.buffer));
+  worker.postMessage({channels,sr:rate,stem},channels.map(c=>c.buffer));
 }
 function setActiveStem(name){
   if(name!=='mix'&&!(stemBuffers&&stemBuffers[name]))return;
-  activeStem=name;
-  updateStemButtons();
-  const target=name==='mix'?track:stemBuffers[name];
-  stemSwitching=true;
-  msg('正在切换至「'+({mix:'原混音',drums:'纯鼓',bass:'纯贝斯',vocals:'纯人声',other:'其他'}[name]||name)+'」时频图…');
-  sendBufferToWorker(target);
+  if(stemSwitching||name===activeStem&&views.has(name))return;
+  stop();$('main').inert=true;job++;pendingSearch=null;
+  stemSwitching=true;switchingTo=name;
+  if(views.has(name)){
+    worker.postMessage({activate:name});
+    return;
+  }
+  msg('正在计算分轨时频图…');
+  sendBufferToWorker(name==='mix'?track:stemBuffers[name],name);
+}
+async function webSeparate(wav){
+  const resp=await fetch('/api/separate',{method:'POST',body:wav});
+  if(!resp.ok)throw Error(await resp.text());
+  const data=await resp.json();
+  const buffers=await Promise.all(Object.entries(data.stems).map(async([k,url])=>{
+    const response=await fetch(url);
+    if(!response.ok)throw Error('分轨读取失败');
+    return [k,await response.arrayBuffer()];
+  }));
+  return {...data,buffers};
 }
 async function runStems(){
   if(!track||!aiAvailable)return;
   const id=gen;
   $('runStems').disabled=true;
-  $('stemStatus').textContent='正在运行本地 AI 分轨（首次约 10–15 秒）…';
+  $('stemStatus').textContent='正在本地分轨，耗时取决于片段长度…';
   try{
-    const resp=await fetch('/api/separate',{method:'POST',body:encodeWav(track)});
-    if(!resp.ok)throw Error(await resp.text());
-    const data=await resp.json();
+    const data=await (localSeparator||webSeparate)(encodeWav(track));
     if(gen!==id)return;
     const ctx=new OfflineAudioContext(2,1,rate);
-    const entries=await Promise.all(Object.entries(data.stems).map(async([k,url])=>{
-      const buf=await (await fetch(url)).arrayBuffer();
-      return [k,await ctx.decodeAudioData(buf)];
+    const entries=await Promise.all(data.buffers.map(async([k,buf])=>{
+      const decoded=await ctx.decodeAudioData(buf);
+      if(localSeparator && decoded.length!==track.length)throw Error('分轨长度与工作区不一致');
+      return [k,decoded];
     }));
     if(gen!==id)return;
     stemBuffers=Object.fromEntries(entries);
+    worker.postMessage({resetStems:true});
+    for(const map of [views,resultsByStem])for(const k of map.keys())if(k!=='mix')map.delete(k);
     $('stemStatus').textContent=(data.cached?'已命中缓存':'分轨完成 · '+data.elapsed_s+'s')+'（默认听原曲，分析分轨）';
     setActiveStem('drums');
   }catch(e){
@@ -516,6 +549,7 @@ async function load(file,bass=false,roll=false){
 }
 function startClip(a,b){
   closeClip();stop();worker?.terminate();job++;
+  views.clear();resultsByStem.clear();switchingTo=null;
   const id=++gen;
   first=a;last=b;
   const demo=example&&a===Math.round(example[0]*rate)&&b===Math.round(example[1]*rate)?example:null;
@@ -527,6 +561,7 @@ function startClip(a,b){
   for(let c=0;c<track.numberOfChannels;c++)track.copyToChannel(song.getChannelData(c).subarray(a,b),c);
   updateStemButtons();
   duration=track.duration;overview=waveform(track,1800);pos=0;setFollow(true);
+  resetEditor();
   $('duration').textContent='/ '+clock(duration);
   $('window').textContent=stamp(a/rate)+' – '+stamp(b/rate);
   $('lo').value=30;$('hi').value=300;
@@ -535,10 +570,13 @@ function startClip(a,b){
   updateEval();
   msg('正在分析片段…');
   worker=new Worker(workerURL);
-  worker.onerror=()=>msg('分析进程启动失败。请用 Chrome 或 Edge 打开本地页面。');
+  function resetSwitch(){
+    if(stemSwitching){switchingTo=null;stemSwitching=false;$('main').inert=false}
+  }
+  worker.onerror=()=>{resetSwitch();msg('分析进程启动失败，请重新载入音频。')};
   worker.onmessage=({data})=>{
     if(gen!==id||(data.id!=null&&data.id!==job))return;
-    if(data.error){msg(data.error);$('search').disabled=false;return}
+    if(data.error){resetSwitch();msg(data.error);$('search').disabled=false;return}
     if(data.progress!=null){msg('正在计算片段时频图 · '+data.progress+'%');return}
     if(data.snapFrame!=null){
       const [sa,sb]=values();
@@ -546,7 +584,17 @@ function startClip(a,b){
       msg('锚点已吸附到 '+clock(data.snapFrame/step));
       return;
     }
-    if(data.pixels){
+    if(data.pixels||data.activated){
+      if(data.activated)data=views.get(data.activated);
+      else{
+        for(const key of data.evicted||[])views.delete(key);
+        views.set(data.stem,data);
+      }
+      if(stemSwitching){
+        activeStem=switchingTo;switchingTo=null;updateStemButtons();
+        selected.clear();peaks=[];
+        past=past.filter(s=>!s.result);future=future.filter(s=>!s.result);
+      }
       const wasSwitching=stemSwitching;stemSwitching=false;
       pixels=data.pixels;
       specBins=data.bins||35;specLowBins=data.lowBins||35;specCenters=data.centers||null;
@@ -556,8 +604,15 @@ function startClip(a,b){
       }
       prepareTiles();$('main').inert=false;
       if(wasSwitching){
-        draw();
-        if(template)search();else msg('已切换分轨，请框选一声后搜索片段。');
+        const saved=resultsByStem.get(activeStem);
+        $('search').disabled=false;
+        if(saved&&saved.key===searchKey()){
+          ({peaks,template,activeMode,requestedMode,savedHz}=saved);
+          refreshMode();filter();msg('已恢复该轨频谱和搜索结果。');
+        }else{
+          filter();
+          if(template)search(false);else msg('已切换分轨，请框选一声后搜索片段。');
+        }
         return;
       }
       if(demo)setSelection(...demo.slice(2,5).map(t=>t-first/rate));
@@ -567,10 +622,16 @@ function startClip(a,b){
       else msg('框选一声后搜索片段，或直接按 M 在播放头处标注。');
     }else{
       activeMode=data.mode;savedHz=limited()?hz():null;requestedMode=$('mode').value;
-      $('scoreLabel').textContent=activeMode==='roll'?'起音门限':'相似度';
-      $('activeMode').textContent=savedHz?savedHz.join('–')+' Hz':activeMode==='roll'?'快速连击 · 短时起音':activeMode==='pulse'?'低音脉冲 · 30–85 Hz':'底鼓扫频 · 三频带';
-      $('gate').textContent=savedHz?'相对强度':activeMode==='roll'?'相对响度':activeMode==='pulse'?'低音强度':'鼓身强度';
-      template=values();peaks=data.peaks;dirty();filter();
+      refreshMode();
+      const request=pendingSearch;pendingSearch=null;
+      if(request&&!request.auto)remember({...request.state,edits:historyEdits});
+      template=values();
+      if(analysisRange){
+        const inside=p=>p.i/step>=analysisRange[0]&&p.i/step<analysisRange[1];
+        peaks=peaks.filter(p=>!inside(p)).concat(data.peaks.filter(inside)).sort((a,b)=>b.v-a.v);
+      }else peaks=data.peaks;
+      resultsByStem.set(activeStem,{key:searchKey(),peaks,template,activeMode,requestedMode,savedHz});
+      dirty();filter();
       msg(points.length?'匹配完成。绿线为候选，蓝线为手工标注。':'未发现匹配。请降低强度门限或切换识别模式。');
     }
   };
@@ -619,6 +680,7 @@ $('importFile').onchange=async e=>{
   try{
     const {seconds,meta}=parseEventsFile(await f.text());
     if(!seconds.length)return msg('未在文件中找到有效时间点。');
+    remember(snapshot('导入标注'));
     historyEdits=seconds.map(s=>({uid:++editId,sample:Math.round(s*rate),add:true}));
     edited=historyEdits.filter(ev=>ev.sample>=first&&ev.sample<last).map(ev=>({...ev,t:(ev.sample-first)/rate}));
     if(meta?.bandHz){
@@ -643,7 +705,10 @@ $('refFile').onchange=async e=>{
 };
 $('clearRef').onclick=()=>{refSongSeconds=[];filter();msg('已清除参考真值。')};
 $('addNeg').onclick=addNegative;
-$('clearNeg').onclick=()=>{negatives=[];updateNegUI();if(template)search();else draw()};
+$('clearNeg').onclick=()=>{
+  const before=snapshot('清除反例',true);negatives=[];updateNegUI();
+  if(template)search(before);else{remember(before);selectionUI()}
+};
 $('mode').onchange=()=>{preset($('mode').value==='roll');dirty()};
 $('rollDemo').onclick=()=>load(null,false,true);
 $('bassDemo').onclick=()=>load(null,true);
@@ -654,10 +719,9 @@ $('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
 $('search').onclick=search;
 $('home').onclick=()=>seek(values()[2]/step);
 $('add').onclick=()=>edit(true);$('del').onclick=()=>edit(false);
-$('undo').onclick=()=>{const undo=edited.pop();if(undo)historyEdits=historyEdits.filter(e=>e.sample!==undo.sample||e.add!==undo.add||e.uid!==undo.uid);saveDraft();filter();msg('已撤销最近一次修正。')};
 $('csv').onclick=()=>save('csv');$('json').onclick=()=>save('json');
 document.onkeydown=e=>{
-  if($('main').inert||$('main').hidden||e.target.matches('input,summary,select')||e.metaKey||e.ctrlKey||e.altKey)return;
+  if($('main').inert||$('main').hidden||e.target.matches('input:not([type=range]):not([type=checkbox]),summary,select,textarea,[contenteditable=true]')||e.altKey||editorKey(e)||e.metaKey||e.ctrlKey)return;
   if(e.code==='KeyM'&&!e.repeat)edit(true);
   if(e.code==='Space'){e.preventDefault();$('play').click()}
   if(e.code==='ArrowRight')jump(1);if(e.code==='ArrowLeft')jump(-1);

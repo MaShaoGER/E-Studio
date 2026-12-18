@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import shutil
+import json
 
 here = Path(__file__).resolve().parent
 root = here.parent
@@ -20,7 +21,8 @@ def build():
     html = render_html(root / 'studio', None)
     html = html.replace('</style>', (here / 'panel.css').read_text() + '</style>')
     html = html.replace('</header>', '</header>' + (here / 'panel.html').read_text())
-    html = html.replace('</html>', '<script>' + (here / 'pcm.js').read_text() + (here / 'panel.js').read_text() + '</script></html>')
+    bridge = ((here / 'cache.js').read_text() + (here / 'stems.js').read_text() + (here / 'panel.js').read_text()).replace('"@PROJECT_ROOT@"', json.dumps(str(root)))
+    html = html.replace('</html>', '<script>' + (here / 'pcm.js').read_text() + bridge + '</script></html>')
     html = html.replace('时间按原曲显示', '时间相对工作区起点').replace('02　识别与标注', '识别与标注')
     (out / 'index.html').write_text(html)
     print(out)

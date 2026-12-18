@@ -27,3 +27,14 @@ input[type=number]{width:78px}
 #main>section{margin-top:5px}
 #scope{margin:5px 0;height:clamp(126px,23vh,250px)}
 #overview{height:34px}
+#stemBar{padding:7px;background:#292b30;border-radius:5px;flex-wrap:wrap}
+#stemBar .stemBtn[aria-pressed=true]{background:#96f6cf;color:#12291e}
+#stemStatus{flex-basis:100%;overflow-wrap:anywhere;color:#c3c7ce}
+#stemStatus:empty{display:none}
+
+#cacheBar{margin-top:5px}
+#recordings{min-width:85px;flex:1;width:100px}
+#binding{font-size:11px}
+
+html{scroll-padding-top:125px}
+@media(max-height:480px){#aeBar{position:static}html{scroll-padding-top:0}}

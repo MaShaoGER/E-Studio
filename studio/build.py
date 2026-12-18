@@ -15,6 +15,7 @@ def render_html(here: Path, song_path: Path | None) -> str:
         ('CLIP', 'clip.js'),
         ('WAVE', 'wave.js'),
         ('RENDER', 'render.js'),
+        ('EDITOR', 'editor.js'),
         ('NAV', 'nav.js'),
     ]:
         html = html.replace('@' + key + '@', (here / name).read_text())

@@ -141,7 +141,7 @@ test("invalid input does not open an undo group or write a partial batch", () =>
     assert.throws(() => run([0]), /解锁/);
     layer.locked = false;
     layer.hasAudio = false;
-    assert.throws(() => run([0]), /音频图层/);
+    assert.equal(run([0]).added, 1);
     assert.equal(markers.numKeys, 0);
     assert.deepEqual(undo, []);
 });
@@ -174,3 +174,12 @@ for (const failure of ["offset", "collision", "lost-value", "exception"]) {
         assert.deepEqual(undo, ["写入音频节奏标记", "end"]);
     });
 }
+
+test("capture origin survives work area changes and re-targeting", () => {
+    const {comp,layer,markers}=fixture();
+    comp.workAreaStart=13;
+    layer.hasAudio=false;
+    const apply=new Function("app","MarkerValue",source+"\nreturn esMarkers;")({beginUndoGroup(){},endUndoGroup(){}},MarkerValue);
+    apply(comp,layer,[1],true,4,20);
+    assert.equal(markers.keyTime(1),5);
+});

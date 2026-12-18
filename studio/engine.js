@@ -516,16 +516,45 @@ function snapOnset(spec,bands,trans,left,right,hz,mode){
   return best;
 }
 
+// One worker per clip. The UI and worker evict the same entries together.
 let bands,transients,spectrum;
+const spectra=new Map();
+function activate(entry){
+  ({bands,transients,spectrum}=entry);
+}
+
 onmessage=({data})=>{
   try{
+    if(data.resetStems){
+      for(const name of spectra.keys())if(name!=='mix')spectra.delete(name);
+      return;
+    }
+    if(data.activate){
+      const entry=spectra.get(data.activate);
+      if(!entry)throw Error('该轨频谱已释放，请重新切换。');
+      activate(entry);
+      spectra.delete(data.activate);spectra.set(data.activate,entry);
+      postMessage({activated:data.activate});
+      return;
+    }
     if(data.channels||data.x){
       const input=data.channels||data.x;
-      transients=transientEnvelope(input,data.sr);
+      const envelope=transientEnvelope(input,data.sr);
       const result=analyze(input,data.sr);
-      bands=result.bands;spectrum=result.spec;
+      const entry={transients:envelope,bands:result.bands,spectrum:result.spec};
+      activate(entry);
+      const evicted=[];
+      if(data.stem){
+        entry.size=envelope.byteLength+spectrum.byteLength+bands.reduce((sum,b)=>sum+b.byteLength,0)+result.pixels.byteLength;
+        spectra.set(data.stem,entry);
+        let total=Array.from(spectra.values()).reduce((sum,e)=>sum+e.size,0);
+        while(total>160*1024*1024&&spectra.size>1){
+          const name=spectra.keys().next().value;
+          total-=spectra.get(name).size;evicted.push(name);spectra.delete(name);
+        }
+      }
       postMessage({
-        pixels:result.pixels,
+        pixels:result.pixels,evicted,stem:data.stem,
         bins:TOTAL_BINS,
         lowBins:LOW_BINS,
         maxHz:12000,

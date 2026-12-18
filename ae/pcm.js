@@ -1,3 +1,22 @@
+// Read the host's WAV/AIFF as bytes. CEP text transport can corrupt binary audio.
+function readStudioAudio(path,cepFS,req){
+  let reason='';
+  if(req){
+    try{
+      const data=req('fs').readFileSync(path);
+      return new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
+    }catch(e){reason=e.code||e.message}
+  }
+  const raw=cepFS.readFile(path,'Base64');
+  if(raw.err||!raw.data)throw Error('无法读取工作区音频，CEP 错误码 '+raw.err+(reason?'，Node '+reason:''));
+  let binary;
+  try{binary=atob(raw.data)}
+  catch(e){throw Error('工作区音频传输失败，CEP 返回了无效的 Base64。请重启 AE 后重试。'+(reason?' Node '+reason:''))}
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
+  return bytes;
+}
+
 // CEP's Chromium decoder does not consistently accept AIFF. Repack PCM without resampling.
 function studioWave(bytes) {
   const data = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
