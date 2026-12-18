@@ -2,12 +2,15 @@ __pycache__/
 *.py[cod]
 .DS_Store
 .cache/
+dist/
+node_modules/
 *.mp3
 *.wav
 *.flac
 *.m4a
 *.ogg
+*.aif
+*.aiff
 *.npz
-E-Studio.html
-E-Studio-blank.html
+E-Studio*.html
 results/**/listen.html

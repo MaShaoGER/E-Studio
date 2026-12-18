@@ -1,4 +1,4 @@
-function esMarkers(comp, layer, times, write, origin, length, plan) {
+function esMarkers(comp, layer, times, write, origin, length, plan, comment) {
     function isTime(value) {
         return typeof value === "number" && isFinite(value);
     }
@@ -91,11 +91,12 @@ function esMarkers(comp, layer, times, write, origin, length, plan) {
         return result;
     }
 
+    var markerComment = typeof comment === "string" ? comment : "节奏命中";
     app.beginUndoGroup("写入音频节奏标记");
     try {
         for (i = 0; i < pending.length; i++) {
             var entry = pending[i];
-            var value = new MarkerValue("节奏命中");
+            var value = new MarkerValue(markerComment);
             value.setParameters({
                 source: markerSource,
                 eventId: entry.eventId,

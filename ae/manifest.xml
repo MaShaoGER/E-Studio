@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.2.0" ExtensionBundleName="E Studio">
-  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.2.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.legendaryshao.estudio" ExtensionBundleVersion="0.3.0" ExtensionBundleName="E Studio">
+  <ExtensionList><Extension Id="com.legendaryshao.estudio.panel" Version="0.3.0"/></ExtensionList>
   <ExecutionEnvironment>
-    <HostList><Host Name="AEFT" Version="[26.0,26.99]"/></HostList>
+    <HostList><Host Name="AEFT" Version="[22.0,99.9]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
-    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="12.0"/></RequiredRuntimeList>
+    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="11.0"/></RequiredRuntimeList>
   </ExecutionEnvironment>
   <DispatchInfoList><Extension Id="com.legendaryshao.estudio.panel">
     <DispatchInfo>

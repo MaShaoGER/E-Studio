@@ -15,9 +15,8 @@ const {pathToFileURL}=require('node:url');
       if(data.channels)window.spectrumBuilds++;
       return send.call(this,data,...args);
     };
-    // Simulate CEP's synchronous Node bridge across renderer reloads.
-    // The real filesystem and SHA-256 implementation are covered in test_cache.
     window.captures=0;
+    window.evalCalls=[];
     const files={
       mkdirSync(){},
       readdirSync(){return Object.keys(localStorage).filter(k=>k.startsWith('test/')).map(k=>k.slice(5))},
@@ -36,6 +35,7 @@ const {pathToFileURL}=require('node:url');
     window.cep_node={require:key=>modules[key]};
     window.cep={fs:{readFile:()=>({data,err:0}),deleteFile:()=>({err:0})}};
     window.__adobe_cep__={evalScript:(expr,cb)=>{
+      evalCalls.push(expr);
       if(expr.includes('"capture"'))captures++;
       if(expr.includes('"info"'))return cb('ok|Test||2|8|30|project|5|signature');
       cb(expr.includes('"capture"')?'ok|123|dummy|Test||2|8|30|project|5|signature':'ok|1|0|0|0|Comp|Text|1|30')}};
@@ -97,6 +97,19 @@ const {pathToFileURL}=require('node:url');
  await click('inspect');
  assert(!(await page.isDisabled('#commit')));
  assert.equal(await run(()=>captures),1);
+
+ // Settings panel & custom marker comment invalidation
+ await click('toggleSettings');
+ assert.equal(await run(()=>$('settingsPanel').hidden),false);
+ await page.fill('#setMarkerComment','重拍');
+ await page.dispatchEvent('#setMarkerComment','change');
+ assert(await page.isDisabled('#commit'),'changing marker comment must require re-preview');
+ await click('closeSettings');
+ await click('inspect');
+ assert(!(await page.isDisabled('#commit')));
+ await click('commit');
+ assert(await run(()=>evalCalls[evalCalls.length-1].includes('"重拍"')));
+
  await page.reload();
  await click('reuse');
  await page.waitForFunction(()=>pixels&&!$('main').inert);
@@ -107,7 +120,29 @@ const {pathToFileURL}=require('node:url');
  await click('redo');assert(await run(()=>points.some(p=>p.t===5.6)));
  await click('inspect');await click('commit');
  assert((await page.innerText('#report')).includes('Text'));
- console.log('Reload, draft undo and marker preview passed');
+ console.log('Reload, settings, draft undo and marker preview passed');
+
+ // Verify CEP 11 / Chromium 88 compatibility shims (no native .inert, no Array.prototype.findLast)
+ const legacyPage=await browser.newPage({viewport:{width:520,height:850}});
+ legacyPage.setDefaultTimeout(5000);
+ legacyPage.on('pageerror',e=>{errors.push(e);console.error(e)});
+ await legacyPage.addInitScript(data=>{
+   delete HTMLElement.prototype.inert;
+   delete Array.prototype.findLast;
+   window.cep={fs:{readFile:()=>({data,err:0}),deleteFile:()=>({err:0})}};
+   window.__adobe_cep__={evalScript:(expr,cb)=>cb(expr.includes('"capture"')?'ok|123|dummy|Test||2|8|30||5|sig':'ok|1|0|0|0|Comp|Text|1|30')};
+ },fs.readFileSync(process.argv[4]||'.cache/beat.wav').toString('base64'));
+ await legacyPage.goto(pathToFileURL(process.cwd()+'/.cache/E-Studio-CEP/index.html').href);
+ await legacyPage.click('#capture');
+ await legacyPage.waitForFunction(()=>pixels&&!$('main').hasAttribute('inert'));
+ await legacyPage.evaluate(()=>{seek(1);edit(true);seek(3);edit(true)});
+ await legacyPage.click('#prev');
+ assert(await legacyPage.evaluate(()=>Math.abs(current()-1)<0.02),'prev jump works without findLast');
+ await legacyPage.click('#inspect');
+ assert(!(await legacyPage.isDisabled('#commit')),'MutationObserver enables commit without native inert');
+ await legacyPage.close();
+ console.log('Legacy Chromium 88 (CEP 11) compatibility passed');
+
  assert.deepEqual(errors,[]);
  console.log('Panel interactions passed');
  }finally{await browser.close()}

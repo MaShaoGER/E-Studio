@@ -7,6 +7,7 @@ class CompItem{
   }
 }
 class MarkerValue{
+  constructor(comment){this.comment=comment}
   setParameters(params){this.params=params}
   getParameters(){return this.params}
 }
@@ -39,4 +40,18 @@ test('capture without selection, retarget, recheck frame plan and export to anot
   assert.match(invoke('write'),/^ok\|1/);
   assert.equal(other.marker.keyTime(1),3);
   assert.match(invoke('preview'),/^ok\|0\|1/);
+});
+
+test('custom marker comment invalidates preview when changed and writes custom text',()=>{
+  const a=new CompItem(1),project={activeItem:a,file:{fsName:'music.aep'}};
+  const app={project,beginUndoGroup(){},endUndoGroup(){}},$={global:{}};
+  new Function('$','CompItem','app','File','Folder','MarkerValue','esRender',bridge)($,CompItem,app,class {},{temp:{}},MarkerValue,()=>({fsName:'tmp.wav'}));
+  const call=$.global.eStudioAE;
+  const fields=call('capture').split('|');
+  const layer=target(a,1);a.selectedLayers=[layer];
+  assert.match(decodeURIComponent(call('preview',fields[1],[1],+fields[5],+fields[6],'鼓点')),/^ok\|1/);
+  assert.match(decodeURIComponent(call('write',fields[1],[1],+fields[5],+fields[6],'')),/重新预检/);
+  assert.match(decodeURIComponent(call('preview',fields[1],[1],+fields[5],+fields[6],'')),/^ok\|1/);
+  assert.match(decodeURIComponent(call('write',fields[1],[1],+fields[5],+fields[6],'')),/^ok\|1/);
+  assert.equal(layer.marker.keyValue(1).comment,'');
 });

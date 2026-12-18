@@ -75,7 +75,7 @@ for(const [lo,hi,wanted,unwanted] of [[38,77,55,205],[188,226,205,55]]){
   const amp=f=>Math.abs(out.reduce((s,x,i)=>s+x*Math.sin(2*Math.PI*f*i/sampleRate),0)*2/out.length);
   assert(amp(wanted)>.8 && amp(unwanted)<.05);
   assert.equal(out.length,17640);
-  assert(out[0]===0 && out.at(-1)===0);
+  assert(out[0]===0 && out[out.length-1]===0);
 }
 assert.throws(()=>engine.bandMatch(new Float32Array(3500).fill(1),10,90,32,65,105),/起伏/);
 assert.throws(()=>engine.bandMatch(spec,10,90,32,65,70),/15 Hz/);

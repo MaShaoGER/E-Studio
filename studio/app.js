@@ -1,11 +1,34 @@
+if(typeof HTMLElement!=='undefined'&&!('inert' in HTMLElement.prototype)){
+  Object.defineProperty(HTMLElement.prototype,'inert',{
+    configurable:true,
+    get(){return this.hasAttribute('inert')},
+    set(v){this.toggleAttribute('inert',Boolean(v))}
+  });
+}
 const $=id=>document.getElementById(id), clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 let rate=44100;
 const step=400, workerURL=URL.createObjectURL(new Blob([$('engine').textContent],{type:'text/javascript'}));
-@WAVE@
-@CLIP@
-let gen=0,job=0,worker,track,filename,duration,overview,pixels,span,center,pos=0,template=null;
+let song=null,first=0,last=0;
+const stamp=t=>{
+  const ms=Math.round(t*1000);
+  return Math.floor(ms/60000)+':'+(ms%60000/1000).toFixed(3).padStart(6,'0');
+};
+const clock=t=>stamp(first/rate+t);
+function waveform(buffer,width=1800){
+  const peaks=new Float32Array(width),power=new Float64Array(width);
+  for(let c=0;c<buffer.numberOfChannels;c++){
+    const data=buffer.getChannelData(c);
+    for(let i=0;i<data.length;i++){
+      const k=Math.floor(i*width/data.length);
+      peaks[k]=Math.max(peaks[k],Math.abs(data[i]));power[k]+=data[i]*data[i];
+    }
+  }
+  const max=Math.max(1e-12,...power);
+  return peaks.map((p,i)=>.22*Math.min(1,p)+.78*Math.sqrt(power[i]/max));
+}
+let gen=0,job=0,worker,track,filename='',duration=0,overview,pixels,span=1,center=.5,pos=0,template=null;
 let activeMode,requestedMode,peaks=[],points=[],edited=[],ac,source,gMusic,gTick,origin,playing=false,excerpt=false;
-let refSongSeconds=[],refPoints=[],negatives=[],hasUserFile=false;
+let refPoints=[],negatives=[],hasUserFile=false;
 let stemBuffers=null,activeStem='mix',aiAvailable=false,stemSwitching=false;
 let localSeparator=null;
 const views=new Map(),resultsByStem=new Map();
@@ -149,16 +172,24 @@ function seek(t,recenter=true){
   if(resume)play();draw();
 }
 function jump(d){
-  const t=current(),p=d>0?points.find(p=>p.t>t+.002):points.findLast(p=>p.t<t-.002);
+  const t=current();
+  let p=null;
+  if(d>0){
+    p=points.find(pt=>pt.t>t+.002)||null;
+  }else{
+    for(let i=points.length-1;i>=0;i--){
+      if(points[i].t<t-.002){p=points[i];break}
+    }
+  }
   if(p)seek(p.t);
 }
 function refreshMode(){
   if(!activeMode){
     $('scoreLabel').textContent='相似度';$('activeMode').textContent='';$('gate').textContent='强度';return;
   }
-      $('scoreLabel').textContent=activeMode==='roll'?'起音门限':'相似度';
-      $('activeMode').textContent=savedHz?savedHz.join('–')+' Hz':activeMode==='roll'?'快速连击 · 短时起音':activeMode==='pulse'?'低音脉冲 · 30–85 Hz':'底鼓扫频 · 三频带';
-      $('gate').textContent=savedHz?'相对强度':activeMode==='roll'?'相对响度':activeMode==='pulse'?'低音强度':'鼓身强度';
+  $('scoreLabel').textContent=activeMode==='roll'?'起音门限':'相似度';
+  $('activeMode').textContent=savedHz?savedHz.join('–')+' Hz':activeMode==='roll'?'快速连击 · 短时起音':activeMode==='pulse'?'低音脉冲 · 30–85 Hz':'底鼓扫频 · 三频带';
+  $('gate').textContent=savedHz?'相对强度':activeMode==='roll'?'相对响度':activeMode==='pulse'?'低音强度':'鼓身强度';
 }
 function search(before){
   const [a,b,c]=values();
@@ -169,62 +200,6 @@ function search(before){
   pendingSearch={state:before?.result?before:snapshot('搜索',true),auto:before===false};
   msg('正在匹配片段…');$('search').disabled=true;
   worker.postMessage({hz:hz(),mode:$('mode').value,selection:[a,b,c],negatives:validNeg,id:++job});
-}
-function scoreInBrowser(refSec,predSec){
-  const tol=.030;
-  let targets=refSec.slice().sort((a,b)=>a-b);
-  let preds=Array.from(new Set(predSec)).sort((a,b)=>a-b);
-  if(template){
-    const l=template[0]/step,r=template[1]/step;
-    const tOut=targets.filter(t=>t<l||t>=r),pOut=preds.filter(t=>t<l||t>=r);
-    if(tOut.length){targets=tOut;preds=pOut}
-  }
-  if(!targets.length)return null;
-  const m=targets.length,n=preds.length,w=n+1;
-  let prevCnt=new Int32Array(w),prevErr=new Float64Array(w);
-  const dirs=Array.from({length:m+1},()=>new Uint8Array(w));
-  for(let r=1;r<=m;r++){
-    const curCnt=new Int32Array(w),curErr=new Float64Array(w),tr=targets[r-1];
-    for(let c=1;c<=n;c++){
-      let bestC=prevCnt[c],bestE=prevErr[c],dir=0;
-      if(curCnt[c-1]>bestC||(curCnt[c-1]===bestC&&curErr[c-1]<bestE)){
-        bestC=curCnt[c-1];bestE=curErr[c-1];dir=1;
-      }
-      const err=Math.abs(preds[c-1]-tr);
-      if(err<=tol+1e-9){
-        const pc=prevCnt[c-1]+1,pe=prevErr[c-1]+err;
-        if(pc>bestC||(pc===bestC&&pe<bestE)){bestC=pc;bestE=pe;dir=2}
-      }
-      curCnt[c]=bestC;curErr[c]=bestE;dirs[r][c]=dir;
-    }
-    prevCnt=curCnt;prevErr=curErr;
-  }
-  const absErrs=[];
-  let r=m,c=n;
-  while(r&&c){
-    const d=dirs[r][c];
-    if(d===2){absErrs.push(Math.abs(preds[c-1]-targets[r-1])*1000);r--;c--}
-    else if(d===1)c--;else r--;
-  }
-  absErrs.sort((a,b)=>a-b);
-  const hits=absErrs.length,mid=hits?(hits%2?absErrs[(hits-1)>>1]:(absErrs[hits/2-1]+absErrs[hits/2])/2):null;
-  return {
-    total:targets.length,hits,fp:preds.length-hits,fn:targets.length-hits,
-    precision:preds.length?hits/preds.length:0,recall:hits/targets.length,medianMs:mid
-  };
-}
-function updateEval(){
-  const el=$('evalMetrics');
-  refPoints=refSongSeconds.map(s=>s-first/rate).filter(t=>t>=0&&t<duration).sort((a,b)=>a-b);
-  $('clearRef').hidden=!refSongSeconds.length;
-  if(!refSongSeconds.length){el.hidden=true;el.textContent='';return}
-  el.hidden=false;
-  if(!refPoints.length){el.textContent='参考真值在当前片段内无标注点（全曲共 '+refSongSeconds.length+' 点）。';return}
-  const st=scoreInBrowser(refPoints,points.map(p=>p.t));
-  if(!st){el.textContent='当前片段参考真值：'+refPoints.length+' 点';return}
-  const pTxt=(st.precision*100).toFixed(1)+'%',rTxt=(st.recall*100).toFixed(1)+'%';
-  const mTxt=st.medianMs!=null?st.medianMs.toFixed(1)+' ms':'—';
-  el.textContent='参考 '+st.total+' 点（±30 ms）· 精确率 '+pTxt+' · 召回率 '+rTxt+' · 中位误差 '+mTxt+'（命中 '+st.hits+' / 误报 '+st.fp+' / 漏报 '+st.fn+'）';
 }
 function updateNegUI(){
   const btn=$('clearNeg');
@@ -252,10 +227,9 @@ function filter(){
   }
   points=Array.from(bySample.values());
   points.sort((a,b)=>a.t-b.t);
-  for(const k of ['csv','json','del'])$(k).disabled=!points.length;
+  $('del').disabled=!points.length;
   selectionUI();
   $('count').textContent=points.length;$('changes').textContent=edited.length+' 次修正';
-  updateEval();
   clearTimeout(refreshTimer);
   if(playing&&!excerpt)refreshTimer=setTimeout(cueTrack,80);
   draw();
@@ -300,74 +274,10 @@ function addNegative(){
   const pivFrame=Math.round(targetT*step);
   const nl=pivFrame-(c-a),nr=nl+(b-a);
   if(nl<0||nr>Math.floor(duration*step))return msg('反例位置超出片段范围。');
-  const before=snapshot("排除同类",true);
+  const before=snapshot('排除同类',true);
   negatives=negatives.concat([[nl,nr]]);
   updateNegUI();
   search(before);
-}
-function save(type){
-  const entries=points.map(p=>{
-    const local=Math.round(p.t*rate),abs=first+local;
-    return {
-      sample:abs,
-      sample_44100:rate===44100?abs:Math.round(abs*44100/rate),
-      seconds:+(abs/rate).toFixed(9),
-      clip_seconds:+(local/rate).toFixed(9),
-      similarity:p.manual?null:+p.similarity.toFixed(5),
-      manual:p.manual
-    };
-  });
-  const obj={bandHz:savedHz,mode:activeMode||'manual',stem:activeStem,filename,rate,duration:song.duration,
-    clip:{startSample:first,endSampleExclusive:last,startSeconds:first/rate,endSeconds:last/rate},
-    selection:template?.map(i=>first/rate+i/step)??null,selectionOrder:['start','end','anchor'],
-    similarity:+$('similar').value/100,body:+$('body').value/100,gapMs:+$('gap').value,events:entries};
-  let txt;
-  if(type==='json')txt=JSON.stringify(obj,null,2);
-  else if(rate===44100){
-    txt=['sample_44100,seconds,clip_seconds,similarity,manual',...entries.map(p=>[p.sample_44100,p.seconds,p.clip_seconds,p.similarity,p.manual].join(','))].join('\r\n');
-  }else{
-    txt=['sample,rate,seconds,clip_seconds,similarity,manual',...entries.map(p=>[p.sample,rate,p.seconds,p.clip_seconds,p.similarity,p.manual].join(','))].join('\r\n');
-  }
-  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));
-  link.download=filename.replace(/\.[^.]+$/,'')+'-E-'+first+'-'+last+'.'+type;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
-}
-function parseEventsFile(text){
-  const trimmed=text.trim();
-  if(trimmed.startsWith('{')||trimmed.startsWith('[')){
-    const obj=JSON.parse(trimmed);
-    const list=Array.isArray(obj)?obj:(obj.events||[]);
-    const fileRate=Number.isFinite(obj?.rate)?obj.rate:rate;
-    const secs=list.map(ev=>{
-      if(typeof ev==='number')return ev;
-      if(Number.isFinite(ev.seconds))return ev.seconds;
-      if(Number.isFinite(ev.source_seconds))return ev.source_seconds;
-      if(Number.isFinite(ev.sample))return ev.sample/fileRate;
-      if(Number.isFinite(ev.sample_44100))return ev.sample_44100/44100;
-      return null;
-    }).filter(Number.isFinite);
-    return {seconds:secs,meta:Array.isArray(obj)?null:obj};
-  }
-  const lines=trimmed.split(/\r?\n/).filter(Boolean);
-  if(lines.length<2)return {seconds:[],meta:null};
-  const cols=lines[0].split(',').map(s=>s.trim());
-  const idxSec=cols.findIndex(c=>c==='seconds'||c==='source_seconds');
-  const idxSample=cols.findIndex(c=>c==='sample'||c==='source_sample');
-  const idxRate=cols.findIndex(c=>c==='rate');
-  const idx44=cols.findIndex(c=>c==='sample_44100');
-  const idxClip=cols.findIndex(c=>c==='clip_seconds');
-  const secs=[];
-  for(let i=1;i<lines.length;i++){
-    const row=lines[i].split(',').map(s=>s.trim());
-    let s=null;
-    if(idxSec>=0&&row[idxSec]!=='')s=parseFloat(row[idxSec]);
-    else if(idxSample>=0&&row[idxSample]!==''){
-      const sr=idxRate>=0&&row[idxRate]?parseFloat(row[idxRate]):rate;
-      s=parseFloat(row[idxSample])/sr;
-    }else if(idx44>=0&&row[idx44]!=='')s=parseFloat(row[idx44])/44100;
-    else if(idxClip>=0&&row[idxClip]!=='')s=first/rate+parseFloat(row[idxClip]);
-    if(Number.isFinite(s))secs.push(s);
-  }
-  return {seconds:secs,meta:null};
 }
 function detectSampleRate(bytes){
   const u=new Uint8Array(bytes),v=new DataView(bytes),valid=r=>r>=8000&&r<=192000;
@@ -383,40 +293,7 @@ function detectSampleRate(bytes){
       pos+=8+sz+(sz&1);
     }
   }
-  if(u.length>=22&&u[0]===0x66&&u[1]===0x4c&&u[2]===0x61&&u[3]===0x43){
-    const r=(u[18]<<12)|(u[19]<<4)|(u[20]>>4);
-    if(valid(r))return r;
-  }
-  let off=0;
-  if(u.length>=10&&u[0]===0x49&&u[1]===0x44&&u[2]===0x33){
-    off=10+(((u[6]&0x7f)<<21)|((u[7]&0x7f)<<14)|((u[8]&0x7f)<<7)|(u[9]&0x7f));
-  }
-  const mp3Rates=[[11025,12000,8000],null,[22050,24000,16000],[44100,48000,32000]];
-  for(let i=off;i+3<Math.min(u.length,off+65536);i++){
-    if(u[i]===0xff&&(u[i+1]&0xe0)===0xe0){
-      const ver=(u[i+1]>>3)&3,layer=(u[i+1]>>1)&3,srIdx=(u[i+2]>>2)&3;
-      const tbl=mp3Rates[ver];
-      if(layer!==0&&tbl&&srIdx<3&&valid(tbl[srIdx]))return tbl[srIdx];
-    }
-  }
   return 44100;
-}
-// Check a short PCM fingerprint before applying any delay correction.
-function alignDemo(buffer,size){
-  const calibration=@CALIBRATION@;
-  if(!calibration||size!==calibration.size||Math.abs(buffer.length-calibration.samples)>3000)return buffer;
-  const x=buffer.getChannelData(0),r=calibration.ref;
-  let best=Infinity,lag=0;
-  for(let j=-2205;j<=2205;j++){
-    let err=0;
-    for(let i=0;i<r.length;i+=2)err+=(x[44100+j+i]-r[i])**2;
-    if(err<best){best=err;lag=j}
-  }
-  if(best/r.length>1e-5||!lag)return buffer;
-  const fixed=new AudioBuffer({length:calibration.samples,sampleRate:rate,numberOfChannels:buffer.numberOfChannels});
-  for(let c=0;c<buffer.numberOfChannels;c++)
-    fixed.copyToChannel(buffer.getChannelData(c).subarray(Math.max(0,lag)),c,Math.max(0,-lag));
-  return fixed;
 }
 function preset(roll){
   for(const [k,v] of Object.entries({similar:roll?55:65,gap:roll?50:80,body:35})){
@@ -424,26 +301,10 @@ function preset(roll){
   }
 }
 function snapPivot(){
-  if(!pixels)return msg('请先进入片段并完成分析。');
+  if(!pixels)return msg('请先读取工作区并完成分析。');
   const [a,b]=values();
   if(b<=a)return msg('选区太短，无法吸附起音。');
   worker.postMessage({snap:[a,b],hz:limited()?hz():null,mode:$('mode').value,id:++job});
-}
-function encodeWav(buf){
-  const nch=Math.min(2,buf.numberOfChannels),len=buf.length,sr=buf.sampleRate;
-  const dataLen=len*nch*2,ab=new ArrayBuffer(44+dataLen),v=new DataView(ab);
-  const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
-  str(0,'RIFF');v.setUint32(4,36+dataLen,true);str(8,'WAVE');
-  str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,nch,true);
-  v.setUint32(24,sr,true);v.setUint32(28,sr*nch*2,true);v.setUint16(32,nch*2,true);v.setUint16(34,16,true);
-  str(36,'data');v.setUint32(40,dataLen,true);
-  const chs=Array.from({length:nch},(_,c)=>buf.getChannelData(c));
-  let off=44;
-  for(let i=0;i<len;i++)for(let c=0;c<nch;c++){
-    const s=Math.max(-1,Math.min(1,chs[c][i]));
-    v.setInt16(off,s<0?s*32768:s*32767,true);off+=2;
-  }
-  return new Blob([ab],{type:'audio/wav'});
 }
 function updateStemButtons(){
   for(const btn of document.querySelectorAll('.stemBtn')){
@@ -453,7 +314,7 @@ function updateStemButtons(){
   }
   $('runStems').disabled=!track||!aiAvailable;
 }
-function sendBufferToWorker(buf,stem="mix"){
+function sendBufferToWorker(buf,stem='mix'){
   const channels=[];
   for(let c=0;c<buf.numberOfChannels;c++)channels.push(buf.getChannelData(c).slice());
   worker.postMessage({channels,sr:rate,stem},channels.map(c=>c.buffer));
@@ -470,31 +331,27 @@ function setActiveStem(name){
   msg('正在计算分轨时频图…');
   sendBufferToWorker(name==='mix'?track:stemBuffers[name],name);
 }
-async function webSeparate(wav){
-  const resp=await fetch('/api/separate',{method:'POST',body:wav});
-  if(!resp.ok)throw Error(await resp.text());
-  const data=await resp.json();
-  const buffers=await Promise.all(Object.entries(data.stems).map(async([k,url])=>{
-    const response=await fetch(url);
-    if(!response.ok)throw Error('分轨读取失败');
-    return [k,await response.arrayBuffer()];
-  }));
-  return {...data,buffers};
-}
 async function runStems(){
-  if(!track||!aiAvailable)return;
+  if(!track||!aiAvailable||!localSeparator)return;
   const id=gen;
   $('runStems').disabled=true;
-  $('stemStatus').textContent='正在本地分轨，耗时取决于片段长度…';
+  $('stemStatus').textContent='正在准备本地 AI 分轨…';
   try{
-    const data=await (localSeparator||webSeparate)(encodeWav(track));
+    const data=await localSeparator(track,status=>{
+      if(gen===id&&status)$('stemStatus').textContent=status;
+    });
     if(gen!==id)return;
-    const ctx=new OfflineAudioContext(2,1,rate);
-    const entries=await Promise.all(data.buffers.map(async([k,buf])=>{
-      const decoded=await ctx.decodeAudioData(buf);
-      if(localSeparator && decoded.length!==track.length)throw Error('分轨长度与工作区不一致');
-      return [k,decoded];
-    }));
+    let entries;
+    if(data.audioBuffers){
+      entries=Object.entries(data.audioBuffers);
+    }else{
+      const ctx=new OfflineAudioContext(2,1,rate);
+      entries=await Promise.all(data.buffers.map(async([k,buf])=>{
+        const decoded=await ctx.decodeAudioData(buf);
+        if(decoded.length!==track.length)throw Error('分轨长度与工作区不一致');
+        return [k,decoded];
+      }));
+    }
     if(gen!==id)return;
     stemBuffers=Object.fromEntries(entries);
     worker.postMessage({resetStems:true});
@@ -502,58 +359,42 @@ async function runStems(){
     $('stemStatus').textContent=(data.cached?'已命中缓存':'分轨完成 · '+data.elapsed_s+'s')+'（默认听原曲，分析分轨）';
     setActiveStem('drums');
   }catch(e){
-    if(gen===id)$('stemStatus').textContent='AI 分轨失败：'+e.message;
+    if(gen===id){
+      $('stemStatus').textContent=e.needModel?e.message:'AI 分轨失败：'+e.message;
+      if(e.needModel&&typeof openSettings==='function')openSettings('model');
+    }
   }finally{
     if(gen===id)updateStemButtons();
   }
 }
-let editId=0,example=null,historyEdits=[],follow=true;
-async function load(file,bass=false,roll=false){
-  if(historyEdits.length&&!confirm('切换音乐将清空本曲未保存的视角状态，继续吗？'))return;
-  stop();endPreview();worker?.terminate();const id=++gen;job++;
-  $('main').hidden=true;$('clip').hidden=true;pixels=null;song=null;track=null;
-  historyEdits=[];edited=[];peaks=[];points=[];template=null;refSongSeconds=[];refPoints=[];
+let editId=0,historyEdits=[],follow=true;
+async function load(file){
+  stop();worker?.terminate();const id=++gen;job++;
+  $('main').hidden=true;pixels=null;song=null;track=null;
+  historyEdits=[];edited=[];peaks=[];points=[];template=null;
   negatives=[];stemBuffers=null;activeStem='mix';updateNegUI();
   hasUserFile=!!file;
-  const embedded=$('song').textContent.trim();
-  if(!file&&!embedded){
-    for(const btn of ['demo','bassDemo','rollDemo'])$(btn).hidden=true;
-    $('name').textContent=filename='';$('status').textContent='';
-    msg('请点击右上角「导入音频」载入 WAV / MP3 / FLAC 素材。');
-    return;
-  }
-  $('name').textContent=filename=file?file.name:'EmoCosine, mami — Star Ride.mp3';
-  $('status').textContent='';msg('正在本地解码…');
-  try{
-    const bytes=file?await file.arrayBuffer():Uint8Array.from(atob(embedded),c=>c.charCodeAt(0)).buffer;
-    const size=bytes.byteLength;
-    const targetRate=file?detectSampleRate(bytes):44100;
-    let decoded;
-    try{decoded=await new OfflineAudioContext(2,1,targetRate).decodeAudioData(bytes.slice(0))}
-    catch(_){decoded=await new OfflineAudioContext(2,1,44100).decodeAudioData(bytes)}
-    if(gen!==id)return;
-    if(ac&&ac.sampleRate!==decoded.sampleRate){try{ac.close()}catch(_){}ac=null;cueBuffer=null}
-    rate=decoded.sampleRate;cue=makeCue(rate);
-    decoded=alignDemo(decoded,size);
-    if(decoded.duration<.2)throw Error('音频过短，请选择至少 0.2 秒的素材。');
-    song=decoded;wave=makeWaveCache(song);
-    const khz=(rate/1000).toFixed(1).replace(/\.0$/,'');
-    $('status').textContent='全长 '+stamp(song.duration)+' · '+khz+' kHz';
-    if(file){
-      historyEdits=loadDraft();
-      if(historyEdits.length)msg('已自动恢复本曲上次保存的 '+historyEdits.length+' 处手工修正。');
-    }
-    example=file?null:roll?[25.75,29.73,25.93,26.01,25.955,'roll']:bass?[10.17,14.17,11.1225,11.2825,11.1475,'pulse']:[92.1,112.1,92.245,92.375,92.27,'kick'];
-    showClip(example?Math.round(example[0]*rate):0,example?Math.round(example[1]*rate):song.length);
-  }catch(e){if(gen===id)msg('无法读取音频。请尝试 WAV、FLAC 或 MP3。 '+e.message)}
+  if(!file){filename='';return;}
+  filename=file.name;
+  msg('正在解码工作区音频…');
+  const bytes=await file.arrayBuffer();
+  const targetRate=detectSampleRate(bytes);
+  let decoded;
+  try{decoded=await new OfflineAudioContext(2,1,targetRate).decodeAudioData(bytes.slice(0))}
+  catch(_){decoded=await new OfflineAudioContext(2,1,44100).decodeAudioData(bytes)}
+  if(gen!==id)return;
+  if(ac&&ac.sampleRate!==decoded.sampleRate){try{ac.close()}catch(_){}ac=null;cueBuffer=null}
+  rate=decoded.sampleRate;cue=makeCue(rate);
+  if(decoded.duration<.2)throw Error('音频过短，请选择至少 0.2 秒的工作区。');
+  song=decoded;
+  historyEdits=loadDraft();
 }
 function startClip(a,b){
-  closeClip();stop();worker?.terminate();job++;
+  stop();worker?.terminate();job++;
   views.clear();resultsByStem.clear();switchingTo=null;
   const id=++gen;
   first=a;last=b;
-  const demo=example&&a===Math.round(example[0]*rate)&&b===Math.round(example[1]*rate)?example:null;
-  $('main').inert=true;pixels=null;template=null;peaks=[];points=[];savedHz=null;activeMode=null;
+  $('main').hidden=false;$('main').inert=true;pixels=null;template=null;peaks=[];points=[];savedHz=null;activeMode=null;
   negatives=[];stemBuffers=null;activeStem='mix';stemSwitching=false;
   updateNegUI();$('stemStatus').textContent='';
   edited=historyEdits.filter(e=>e.sample>=a&&e.sample<b).map(e=>({...e,t:(e.sample-a)/rate}));
@@ -563,21 +404,19 @@ function startClip(a,b){
   duration=track.duration;overview=waveform(track,1800);pos=0;setFollow(true);
   resetEditor();
   $('duration').textContent='/ '+clock(duration);
-  $('window').textContent=stamp(a/rate)+' – '+stamp(b/rate);
   $('lo').value=30;$('hi').value=300;
-  $('mode').value=demo?.[5]||'auto';preset($('mode').value==='roll');
+  $('mode').value='auto';preset(false);
   $('scoreLabel').textContent='相似度';$('activeMode').textContent='';$('gate').textContent='强度';
-  updateEval();
-  msg('正在分析片段…');
+  msg('正在分析工作区频谱…');
   worker=new Worker(workerURL);
   function resetSwitch(){
     if(stemSwitching){switchingTo=null;stemSwitching=false;$('main').inert=false}
   }
-  worker.onerror=()=>{resetSwitch();msg('分析进程启动失败，请重新载入音频。')};
+  worker.onerror=()=>{resetSwitch();msg('分析进程启动失败，请重新读取工作区。')};
   worker.onmessage=({data})=>{
     if(gen!==id||(data.id!=null&&data.id!==job))return;
     if(data.error){resetSwitch();msg(data.error);$('search').disabled=false;return}
-    if(data.progress!=null){msg('正在计算片段时频图 · '+data.progress+'%');return}
+    if(data.progress!=null){msg('正在计算工作区时频图 · '+data.progress+'%');return}
     if(data.snapFrame!=null){
       const [sa,sb]=values();
       setSelection(sa/step,sb/step,data.snapFrame/step);
@@ -600,7 +439,7 @@ function startClip(a,b){
       specBins=data.bins||35;specLowBins=data.lowBins||35;specCenters=data.centers||null;
       if(!wasSwitching){
         span=Math.min(duration,3.2);center=span/2;
-        setFullView(demo?.[5]==='roll');
+        setFullView(false);
       }
       prepareTiles();$('main').inert=false;
       if(wasSwitching){
@@ -615,11 +454,9 @@ function startClip(a,b){
         }
         return;
       }
-      if(demo)setSelection(...demo.slice(2,5).map(t=>t-first/rate));
-      else setSelection(0,.13,.025);
+      setSelection(0,.13,.025);
       filter();
-      if(demo)search();
-      else msg('框选一声后搜索片段，或直接按 M 在播放头处标注。');
+      msg('框选一声后搜索片段，或直接按 M 在播放头处标注。');
     }else{
       activeMode=data.mode;savedHz=limited()?hz():null;requestedMode=$('mode').value;
       refreshMode();
@@ -674,61 +511,22 @@ for(const k of ['music','tick','similar','body','gap']){
 }
 function mix(m,t){$('music').value=m;$('tick').value=t;$('music').oninput();$('tick').oninput()}
 $('solo').onclick=()=>mix(0,85);$('original').onclick=()=>mix(60,0);$('clear').onclick=()=>mix(22,85);
-$('file').onchange=e=>{if(e.target.files.length)load(e.target.files[0]);e.target.value=''};
-$('importFile').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f||!song)return;
-  try{
-    const {seconds,meta}=parseEventsFile(await f.text());
-    if(!seconds.length)return msg('未在文件中找到有效时间点。');
-    remember(snapshot('导入标注'));
-    historyEdits=seconds.map(s=>({uid:++editId,sample:Math.round(s*rate),add:true}));
-    edited=historyEdits.filter(ev=>ev.sample>=first&&ev.sample<last).map(ev=>({...ev,t:(ev.sample-first)/rate}));
-    if(meta?.bandHz){
-      $('lo').value=meta.bandHz[0];$('hi').value=meta.bandHz[1];
-      if(meta.bandHz[1]>300)setFullView(true);
-    }
-    if(meta?.mode&&['band','auto','pulse','kick','roll'].includes(meta.mode))$('mode').value=meta.mode;
-    if(Array.isArray(meta?.selection)&&meta.selection.length===3){
-      const [s0,s1,sp]=meta.selection;
-      if(s0>=first/rate&&s1<=last/rate)setSelection(s0-first/rate,s1-first/rate,sp-first/rate);
-    }
-    saveDraft();filter();msg('已导入 '+seconds.length+' 个标注点。');
-  }catch(err){msg('导入标注失败：'+err.message)}
-};
-$('refFile').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f||!song)return;
-  try{
-    const {seconds}=parseEventsFile(await f.text());
-    if(!seconds.length)return msg('未在参考文件中找到有效时间点。');
-    refSongSeconds=seconds;filter();msg('已加载参考真值 '+seconds.length+' 点，橙色标为参考。');
-  }catch(err){msg('加载参考失败：'+err.message)}
-};
-$('clearRef').onclick=()=>{refSongSeconds=[];filter();msg('已清除参考真值。')};
 $('addNeg').onclick=addNegative;
 $('clearNeg').onclick=()=>{
   const before=snapshot('清除反例',true);negatives=[];updateNegUI();
   if(template)search(before);else{remember(before);selectionUI()}
 };
 $('mode').onchange=()=>{preset($('mode').value==='roll');dirty()};
-$('rollDemo').onclick=()=>load(null,false,true);
-$('bassDemo').onclick=()=>load(null,true);
-$('demo').onclick=()=>load(null);
 $('play').onclick=()=>playing?stop():play();
 $('sample').onclick=()=>playing&&excerpt&&$('sample').textContent==='停止试听'?stop():play(true);
 $('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
 $('search').onclick=search;
 $('home').onclick=()=>seek(values()[2]/step);
 $('add').onclick=()=>edit(true);$('del').onclick=()=>edit(false);
-$('csv').onclick=()=>save('csv');$('json').onclick=()=>save('json');
 document.onkeydown=e=>{
   if($('main').inert||$('main').hidden||e.target.matches('input:not([type=range]):not([type=checkbox]),summary,select,textarea,[contenteditable=true]')||e.altKey||editorKey(e)||e.metaKey||e.ctrlKey)return;
   if(e.code==='KeyM'&&!e.repeat)edit(true);
   if(e.code==='Space'){e.preventDefault();$('play').click()}
   if(e.code==='ArrowRight')jump(1);if(e.code==='ArrowLeft')jump(-1);
 };
-if(location.protocol.startsWith('http')){
-  fetch('/api/capabilities').then(r=>r.ok?r.json():null).then(cap=>{
-    if(cap?.aiStems){aiAvailable=true;$('stemBar').hidden=false;updateStemButtons()}
-  }).catch(()=>{});
-}
-window.onresize=()=>$('clip').hidden?draw():drawClip();frame();load(null);
+window.onresize=()=>{if(!$('main').hidden)draw()};frame();

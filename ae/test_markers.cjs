@@ -183,3 +183,12 @@ test("capture origin survives work area changes and re-targeting", () => {
     apply(comp,layer,[1],true,4,20);
     assert.equal(markers.keyTime(1),5);
 });
+
+test("supports custom marker comment including empty string", () => {
+    const {comp,layer,markers}=fixture();
+    const apply=new Function("app","MarkerValue",source+"\nreturn esMarkers;")({beginUndoGroup(){},endUndoGroup(){}},MarkerValue);
+    apply(comp,layer,[4],true,0,10,null,"鼓点");
+    assert.equal(markers.keyValue(1).comment,"鼓点");
+    apply(comp,layer,[5],true,0,10,null,"");
+    assert.equal(markers.keyValue(2).comment,"");
+});

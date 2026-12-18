@@ -32,7 +32,7 @@
     function same(a,b) {
         return a.added===b.added && a.duplicate===b.duplicate && a.conflict===b.conflict && a.outside===b.outside;
     }
-    $.global.eStudioAE = function (method, token, times, origin, length) {
+    $.global.eStudioAE = function (method, token, times, origin, length, comment) {
         try {
             var ctx, comp, layer, id, wav, stats;
             comp = context();
@@ -51,13 +51,14 @@
             if (comp.selectedLayers.length !== 1) throw Error("请只选一个要写入标记的图层。");
             layer = comp.selectedLayers[0];
             var frames = [];
-            stats = esMarkers(comp, layer, times, false, origin, length, frames);
-            var key = [token, comp.id, layer.id, comp.frameDuration, origin, length, times.join(","), frames.join(",")].join("|");
+            var label = typeof comment === "string" ? comment : "节奏命中";
+            stats = esMarkers(comp, layer, times, false, origin, length, frames, label);
+            var key = [token, comp.id, layer.id, comp.frameDuration, origin, length, label, times.join(","), frames.join(",")].join("|");
             if (method === "write") {
                 if (!preview || preview.comp !== comp || preview.key !== key || !same(stats, preview.stats))
                     throw Error("目标层或待写帧已变化，请重新预检。");
                 preview = null;
-                stats = esMarkers(comp, layer, times, true, origin, length);
+                stats = esMarkers(comp, layer, times, true, origin, length, null, label);
             } else {
                 preview = {comp:comp, key:key, stats:stats};
             }

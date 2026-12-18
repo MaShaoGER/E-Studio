@@ -12,18 +12,27 @@ function audioCache(req,root){
     try{fs.writeFileSync(temp,data);fs.renameSync(temp,dest)}
     finally{if(fs.existsSync(temp))fs.unlinkSync(temp)}
   }
+  function list(){
+    const entries=[];
+    for(const name of fs.readdirSync(root)){
+      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+      try{
+        const item=JSON.parse(fs.readFileSync(path.join(root,name),'utf8'));
+        if(item.key+'.json'===name&&key(item.info)===item.key)entries.push(item);
+      }catch(_){}
+    }
+    return entries.sort((a,b)=>b.date-a.date);
+  }
   return {
+    root,
     key,
-    list(){
-      const entries=[];
-      for(const name of fs.readdirSync(root)){
-        if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
-        try{
-          const item=JSON.parse(fs.readFileSync(path.join(root,name),'utf8'));
-          if(item.key+'.json'===name&&key(item.info)===item.key)entries.push(item);
-        }catch(_){}
-      }
-      return entries.sort((a,b)=>b.date-a.date);
+    list,
+    stats(){
+      const items=list();
+      return {
+        count:items.length,
+        bytes:items.reduce((sum,it)=>sum+(Number(it.size)||0),0)
+      };
     },
     save(info,bytes){
       if(!info[5])throw Error('未保存工程仅本次可用');
@@ -43,6 +52,18 @@ function audioCache(req,root){
         const dest=file(item.key,ext);
         if(fs.existsSync(dest))fs.unlinkSync(dest);
       }
+    },
+    clearAll(){
+      let removed=0;
+      for(const name of fs.readdirSync(root)){
+        if(!/^[a-f0-9]{64}\.(wav|json)$/.test(name))continue;
+        const dest=path.join(root,name);
+        if(fs.existsSync(dest)){
+          fs.unlinkSync(dest);
+          if(name.endsWith('.json'))removed++;
+        }
+      }
+      return removed;
     }
   };
 }
